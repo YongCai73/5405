@@ -366,9 +366,9 @@ class DesktopBridge:
                 content TEXT NOT NULL
             )''')
         self.trace = Trace(self.root / 'traces.jsonl')
-        self.assistant = Assistant(self.store, self.principal, Provider(config), self.trace)
+        self.assistant = Assistant(self.store, self.principal, Provider(config, self.trace), self.trace)
         self.local_assistant = self.assistant if config.provider == 'demo' else Assistant(
-            self.store, self.principal, Provider(Config()), self.trace,
+            self.store, self.principal, Provider(Config(), self.trace), self.trace,
         )
         self.workers = Workers(self.assistant)
         self.live_summaries = None
@@ -438,6 +438,7 @@ class DesktopBridge:
             'saveModelSettings': self.save_model_settings,
             'testModel': self.test_model,
             'deleteApiKey': self.delete_api_key,
+            'usage': self.usage,
         }
         if not isinstance(action, str) or action not in handlers:
             raise DesktopError('Unknown desktop action.')
@@ -750,6 +751,8 @@ class DesktopBridge:
             # How far the assistant may go on its own before answering.
             'researchRetries': config.research_retries, 'researchRetriesLimit': 5,
             'toolRounds': config.tool_rounds, 'toolRoundsLimit': 2,
+            'inputCostPerMillion': config.input_cost_per_million,
+            'outputCostPerMillion': config.output_cost_per_million,
             # True once questions about a real meeting will reach the model.
             'ready': not local and config.send_evidence and (in_environment or saved),
         }
@@ -809,6 +812,16 @@ class DesktopBridge:
                     if type(chosen) is not int or not 0 <= chosen <= limit:
                         raise DesktopError(f'Choose a whole number from 0 to {limit}.')
                     values[name] = chosen
+            pricing = payload.get('pricing')
+            if pricing is not None:
+                if not isinstance(pricing, dict):
+                    raise DesktopError('Enter valid optional token prices.')
+                for field, name in (('inputCostPerMillion', 'input_cost_per_million'),
+                                    ('outputCostPerMillion', 'output_cost_per_million')):
+                    price = pricing.get(field)
+                    if price is not None and (type(price) not in (int, float) or not math.isfinite(price) or price < 0):
+                        raise DesktopError('Token prices must be nonnegative numbers.')
+                    values[name] = price
             # The shipped defaults (20 s, 800 tokens) suit the local mode, not a hosted model.
             values['timeout_seconds'] = max(values['timeout_seconds'], 120)
             values['max_tokens'] = max(values['max_tokens'], 4096)
@@ -843,9 +856,9 @@ class DesktopBridge:
             # A key saved by an earlier version carried no host and is never read; do not leave it behind.
             credentials.delete_key(config.api_key_env)
         self.config = config
-        self.assistant = Assistant(self.store, self.principal, Provider(config), self.trace)
+        self.assistant = Assistant(self.store, self.principal, Provider(config, self.trace), self.trace)
         self.local_assistant = self.assistant if config.provider == 'demo' else Assistant(
-            self.store, self.principal, Provider(Config()), self.trace,
+            self.store, self.principal, Provider(Config(), self.trace), self.trace,
         )
         self.workers.a = self.assistant
         self._warm_up()
@@ -861,8 +874,14 @@ class DesktopBridge:
             raise DesktopError('Choose a provider and save it first.')
         probe = dataclasses.replace(self.config, send_evidence=True, max_tokens=32, streaming=False, tool_rounds=0,
                                     timeout_seconds=min(self.config.timeout_seconds, 30))
-        asyncio.run(Provider(probe).chat([{'role': 'user', 'content': 'Reply with the single word OK.'}]))
+        asyncio.run(Provider(probe, self.trace).chat([{'role': 'user', 'content': 'Reply with the single word OK.'}]))
         return {'ok': True, 'model': self.config.model}
+
+    def usage(self, _payload):
+        """Aggregated local model-call metadata for the desktop observability panel."""
+        from meeting_copilot.usage import usage_report
+
+        return usage_report(self.trace)
 
     def delete_api_key(self, _payload):
         from meeting_copilot import credentials

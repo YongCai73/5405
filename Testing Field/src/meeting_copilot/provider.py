@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from local_meeting_ai.adapters.litellm_compat import _filter_supported_parameters
 from local_meeting_ai.domain.meeting_text import evidence_system_message
@@ -36,8 +37,28 @@ class Completion:
 
 
 class Provider:
-    def __init__(self, config):
+    def __init__(self, config, trace=None):
         self.config = config
+        self.trace = trace
+
+    def _record_request(self, started, reply=None, error=None):
+        """Persist only model-call metadata; prompts, replies and provider bodies stay private."""
+        if self.trace is None or self.config.provider == 'demo':
+            return
+        input_tokens = getattr(reply, 'input_tokens', None)
+        output_tokens = getattr(reply, 'output_tokens', None)
+        cost = None
+        if (input_tokens is not None and output_tokens is not None
+                and self.config.input_cost_per_million is not None
+                and self.config.output_cost_per_million is not None):
+            cost = ((input_tokens * self.config.input_cost_per_million)
+                    + (output_tokens * self.config.output_cost_per_million)) / 1e6
+        self.trace.emit(
+            'model_request', provider=self.config.provider, model=self.config.model,
+            latency_ms=round((time.perf_counter() - started) * 1000, 3),
+            input_tokens=input_tokens, output_tokens=output_tokens,
+            estimated_cost_usd=cost, error=error,
+        )
 
     def _client(self):
         c = self.config
@@ -238,21 +259,29 @@ class Provider:
     async def chat(self, messages, schemas=()):
         """Normalized low-level request, also used by the isolated native runner."""
         # Loading the client library can take longer than a request; it must not count as a provider timeout.
+        started = time.perf_counter()
         self.warm_up()
         try:
-            return await asyncio.wait_for(self._request(messages, schemas), self.config.timeout_seconds)
+            reply = await asyncio.wait_for(self._request(messages, schemas), self.config.timeout_seconds)
+            self._record_request(started, reply=reply)
+            return reply
         except asyncio.CancelledError:
             raise
-        except ProviderError:
+        except ProviderError as error:
+            self._record_request(started, error=error.code)
             raise
         except (asyncio.TimeoutError, TimeoutError):
-            raise ProviderError('timeout') from None
+            error = ProviderError('timeout')
+            self._record_request(started, error=error.code)
+            raise error from None
         except Exception as e:
             name = type(e).__name__.lower(); code = 'provider_error'
             for word in ('timeout', 'authentication', 'ratelimit', 'badrequest', 'connection'):
                 if word in name:
                     code = word; break
-            raise ProviderError(code) from None
+            error = ProviderError(code)
+            self._record_request(started, error=error.code)
+            raise error from None
 
     def identity(self):
         from urllib.parse import urlsplit

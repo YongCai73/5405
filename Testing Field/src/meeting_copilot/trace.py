@@ -48,7 +48,7 @@ def task_trace_context(**fields):
 
 class Trace:
     """Allowlisted metadata only: no questions, excerpts, paths, keys or model errors."""
-    allowed={'snapshot_id','source_ids', 'run_id', 'case_id', 'variant', 'latency_ms','dropped_segments','input_tokens','output_tokens','estimated_cost_usd','policy','reason','watermark','queue_depth','mode',
+    allowed={'snapshot_id','source_ids', 'run_id', 'case_id', 'variant', 'latency_ms','dropped_segments','input_tokens','output_tokens','estimated_cost_usd','policy','reason','watermark','queue_depth','mode','provider','model',
              # Skill runtime correlation: fixed codes and registered names only.
              'task_id','skill','skill_version','route_mode','route_status','candidates','tool','tool_surface','tool_calls','tool_denied','step','error'}
     def __init__(self,path):
