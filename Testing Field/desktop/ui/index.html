@@ -21,6 +21,7 @@
       <div class="sidebar-footer">
         <button type="button" class="sample-button" id="load-sample"><span class="icon icon-note" aria-hidden="true"></span> Open sample meeting</button>
         <button type="button" class="sample-button" id="open-suggest"><span class="footer-symbol" aria-hidden="true">✦</span> Suggest improvements</button>
+        <button type="button" class="sample-button" id="open-usage"><span class="footer-symbol" aria-hidden="true">◔</span> Usage</button>
         <button type="button" class="sample-button" id="open-settings"><span class="footer-symbol" aria-hidden="true">⚙</span> Settings</button>
         <div class="local-state"><span></span> Local workspace</div>
       </div>
@@ -179,6 +180,10 @@
         <input id="tool-rounds" type="number" min="0" max="2" step="1" inputmode="numeric" aria-describedby="loop-hint">
       </div>
       <p class="dialog-hint" id="loop-hint">Up to 5 and up to 2. Each one can add a request to the model, so answers may take longer; 0 turns it off.</p>
+      <h3 class="settings-heading">Optional cost estimate</h3>
+      <p class="dialog-hint">Enter your provider's current USD rate per 1M tokens to estimate local spend. Leave both blank to keep cost unavailable.</p>
+      <div class="setting-row"><label for="input-cost-per-million">Input USD / 1M tokens</label><input id="input-cost-per-million" type="number" min="0" step="any" inputmode="decimal"></div>
+      <div class="setting-row"><label for="output-cost-per-million">Output USD / 1M tokens</label><input id="output-cost-per-million" type="number" min="0" step="any" inputmode="decimal"></div>
       <p class="dialog-hint" id="model-test-status" role="status"></p>
       <div class="dialog-actions"><button type="button" class="button button-outline" id="remove-key">Remove saved key</button><button type="button" class="button button-outline" id="test-model">Test connection</button><button type="submit" class="button button-primary" id="save-model">Save</button></div>
     </form>
@@ -190,6 +195,18 @@
       <button type="submit" class="button button-outline" id="add-preference">Add</button>
     </form>
     <div class="dialog-actions"><button type="button" class="button button-outline" data-close="settings-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="usage-dialog" aria-labelledby="usage-title">
+    <div class="dialog-header"><h2 id="usage-title">Local usage</h2><button type="button" class="close-button" data-close="usage-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint" id="usage-scope"></p>
+    <div class="usage-grid" aria-live="polite">
+      <div class="usage-card"><span>Model calls</span><strong id="usage-requests">—</strong></div><div class="usage-card"><span>Success rate</span><strong id="usage-success-rate">—</strong></div>
+      <div class="usage-card"><span>Tokens</span><strong id="usage-tokens">—</strong></div><div class="usage-card"><span>Estimated cost</span><strong id="usage-cost">—</strong></div>
+      <div class="usage-card"><span>p50 response</span><strong id="usage-p50">—</strong></div><div class="usage-card"><span>p95 response</span><strong id="usage-p95">—</strong></div>
+    </div>
+    <p class="dialog-hint" id="usage-detail"></p><div class="usage-breakdown" id="usage-breakdown"></div><p class="dialog-hint" id="usage-limits"></p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" id="refresh-usage">Refresh</button><button type="button" class="button button-primary" data-close="usage-dialog">Done</button></div>
   </dialog>
 
   <dialog id="transcript-edit-dialog" aria-labelledby="transcript-edit-title">

@@ -474,3 +474,21 @@ test('a transcript correction sends the selected segment and marks older answers
   await app.evaluate('refreshQuestions("m")');
   assert.match(app.nodes.get('conversation').textContent, /Transcript updated after this answer/);
 });
+
+test('usage panel shows aggregate-only model metrics from the local bridge', async () => {
+  const app = await application();
+  app.responses.set('usage', {
+    scope: 'This computer only.',
+    requests: { requests: 3, succeeded: 2, failed: 1, successRate: 66.7, inputTokens: 30, outputTokens: 10,
+                tokenMeasurements: 2, estimatedCostUsd: 0.00005, p50LatencyMs: 200, p95LatencyMs: 300 },
+    byModel: [{ configuration: 'openai / demo-model', requests: 3, successRate: 66.7, p95LatencyMs: 300 }],
+    limits: 'Usage is aggregate only.',
+  });
+  app.nodes.get('open-usage').dispatch('click');
+  await flush();
+  assert.equal(app.nodes.get('usage-dialog').open, true);
+  assert.equal(app.nodes.get('usage-requests').textContent, '3');
+  assert.match(app.nodes.get('usage-tokens').textContent, /30 in/);
+  assert.match(app.nodes.get('usage-breakdown').textContent, /demo-model/);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.find((request) => request.action === 'usage').payload)), {});
+});

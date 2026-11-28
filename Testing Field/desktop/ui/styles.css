@@ -317,6 +317,15 @@ blockquote { margin: 10px 0 0; padding: 6px 0 6px 12px; border-left: 3px solid v
 .setup-model { display: block; width: 100%; margin-top: 8px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--wash); color: var(--accent-dark); font-size: 11px; line-height: 1.4; padding: 7px 9px; text-align: left; }
 .setup-model:hover { background: var(--wash-strong); }
 dialog#settings-dialog { max-height: 92vh; overflow: auto; }
+dialog#usage-dialog { max-height: 92vh; overflow: auto; }
+.usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px; }
+.usage-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 9px; background: var(--subtle-surface); }
+.usage-card span { display: block; color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+.usage-card strong { display: block; color: var(--body); font-size: 14px; overflow-wrap: anywhere; }
+.usage-breakdown { display: grid; gap: 6px; margin: 10px 0; }
+.usage-row { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 3px; }
+.usage-row strong { font-size: 12px; overflow-wrap: anywhere; }
+.usage-row span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 #settings-provider, #model-test-status { overflow-wrap: anywhere; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
 dialog .setting-row label { margin: 0; font-weight: 500; line-height: 1.4; }

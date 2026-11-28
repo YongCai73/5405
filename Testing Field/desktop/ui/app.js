@@ -975,6 +975,36 @@ byId("feedback-form").addEventListener("submit", (event) => {
 });
 byId("open-settings").addEventListener("click", () => { void openSettings(); });
 byId("setup-model").addEventListener("click", () => { void openSettings(); });
+function count(value) { return typeof value === "number" ? value.toLocaleString() : "—"; }
+function ms(value) { return typeof value === "number" ? Math.round(value).toLocaleString() + " ms" : "—"; }
+function money(value) { return typeof value === "number" ? "$" + value.toFixed(value < 0.01 ? 4 : 2) : "Not configured"; }
+function renderUsage(report) {
+  const data = report.requests || {};
+  byId("usage-scope").textContent = report.scope || "This computer only.";
+  byId("usage-requests").textContent = count(data.requests);
+  byId("usage-success-rate").textContent = data.successRate == null ? "—" : data.successRate + "%";
+  byId("usage-tokens").textContent = data.tokenMeasurements ? count(data.inputTokens) + " in · " + count(data.outputTokens) + " out" : "Not returned";
+  byId("usage-cost").textContent = money(data.estimatedCostUsd);
+  byId("usage-p50").textContent = ms(data.p50LatencyMs);
+  byId("usage-p95").textContent = ms(data.p95LatencyMs);
+  byId("usage-detail").textContent = data.requests ? count(data.succeeded) + " succeeded · " + count(data.failed) + " failed" : "No observed model calls yet. New calls will appear here without storing their content.";
+  const breakdown = byId("usage-breakdown");
+  breakdown.replaceChildren(...(report.byModel || []).map((row) => {
+    const item = make("section", "usage-row");
+    item.append(make("strong", "", row.configuration));
+    item.append(make("span", "", count(row.requests) + " calls · " + (row.successRate ?? "—") + "% success · p95 " + ms(row.p95LatencyMs)));
+    return item;
+  }));
+  byId("usage-limits").textContent = report.limits || "";
+}
+async function openUsage() {
+  await settingsAction(async () => {
+    renderUsage(await bridge("usage"));
+    byId("usage-dialog").showModal();
+  });
+}
+byId("open-usage").addEventListener("click", () => { void openUsage(); });
+byId("refresh-usage").addEventListener("click", () => { void openUsage(); });
 byId("model-preset").addEventListener("change", (event) => {
   const preset = (state.settings?.presets || []).find((row) => row.id === event.target.value);
   if (!preset) return;
@@ -1004,6 +1034,12 @@ byId("model-form").addEventListener("submit", (event) => {
     toolRounds: wholeNumber("tool-rounds", state.settings.toolRoundsLimit ?? 2),
     key,
   };
+  if (Object.hasOwn(state.settings || {}, "inputCostPerMillion")) {
+    payload.pricing = {
+      inputCostPerMillion: optionalPrice("input-cost-per-million"),
+      outputCostPerMillion: optionalPrice("output-cost-per-million"),
+    };
+  }
   void settingsAction(async () => {
     applySettings(await bridge("saveModelSettings", payload));
     byId("model-test-status").textContent = "";
@@ -1138,6 +1174,13 @@ function wholeNumber(id, limit) {
   return Number.isFinite(typed) ? Math.min(limit, Math.max(0, typed)) : 0;
 }
 
+function optionalPrice(id) {
+  const value = byId(id).value.trim();
+  if (!value) return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
 function renderModelFields(presetId) {
   const local = presetId === "local";
   const settings = state.settings;
@@ -1146,6 +1189,8 @@ function renderModelFields(presetId) {
   byId("model-consent").disabled = local;
   byId("research-retries").disabled = local;
   byId("tool-rounds").disabled = local;
+  byId("input-cost-per-million").disabled = local;
+  byId("output-cost-per-million").disabled = local;
   byId("api-key-input").disabled = local || !settings.keyStoreAvailable;
   byId("remove-key").disabled = !settings.keySaved;
   // Testing uses what is saved, so it is offered for the saved provider only.
@@ -1172,6 +1217,8 @@ function renderSettings(settings) {
   byId("model-consent").checked = settings.sendEvidence;
   byId("research-retries").value = String(settings.researchRetries ?? 1);
   byId("tool-rounds").value = String(settings.toolRounds ?? 1);
+  byId("input-cost-per-million").value = settings.inputCostPerMillion ?? "";
+  byId("output-cost-per-million").value = settings.outputCostPerMillion ?? "";
   let status = settings.keySaved
     ? "A key for " + settings.keyHost + " is saved in this computer's credential store. Paste a new one only to replace it."
     : (settings.keyHost ? "No key is saved for " + settings.keyHost + " yet. " : "")
