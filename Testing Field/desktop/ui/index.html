@@ -19,7 +19,7 @@
       <div class="meeting-heading"><h2>Meetings</h2><span class="meeting-heading-controls"><label class="visually-hidden" for="meeting-sort">Sort meetings</label><select id="meeting-sort" aria-label="Sort meetings"><option value="recent">Recent</option><option value="title">Name</option></select><span id="meeting-count"></span></span></div>
       <nav class="meeting-list" id="meeting-list" aria-label="Meeting list"></nav>
       <div class="sidebar-footer">
-        <button type="button" class="sample-button" id="open-trash"><span class="footer-symbol" aria-hidden="true">⌫</span> Trash</button>
+        <button type="button" class="sample-button" id="open-trash"><span class="icon icon-trash" aria-hidden="true"></span> Trash</button>
         <button type="button" class="sample-button" id="load-sample"><span class="icon icon-note" aria-hidden="true"></span> Open sample meeting</button>
         <button type="button" class="sample-button" id="open-suggest"><span class="footer-symbol" aria-hidden="true">✦</span> Suggest improvements</button>
         <button type="button" class="sample-button" id="open-usage"><span class="footer-symbol" aria-hidden="true">◔</span> Usage</button>
@@ -145,6 +145,13 @@
     <div class="dialog-header"><h2 id="trash-title">Trash</h2><button type="button" class="close-button" data-close="trash-dialog" aria-label="Close">×</button></div>
     <p class="dialog-hint">Restoring returns a meeting and all of its local data to the meeting list.</p><div class="trash-list" id="trash-list"></div>
     <div class="dialog-actions"><button type="button" class="button button-primary" data-close="trash-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="permanent-delete-dialog" aria-labelledby="permanent-delete-title">
+    <div class="dialog-header"><h2 id="permanent-delete-title">Delete permanently?</h2><button type="button" class="close-button" data-close="permanent-delete-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint">This permanently removes the meeting, transcript, answers and summary from this computer. This cannot be undone.</p>
+    <p class="delete-meeting-name" id="permanent-delete-name"></p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" data-close="permanent-delete-dialog">Cancel</button><button type="button" class="button button-danger" id="confirm-permanent-delete">Delete permanently</button></div>
   </dialog>
 
   <dialog id="record-dialog" aria-labelledby="record-title">

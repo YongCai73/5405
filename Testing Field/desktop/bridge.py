@@ -426,6 +426,7 @@ class DesktopBridge:
             'pinMeeting': self.pin_meeting,
             'trashMeeting': self.trash_meeting,
             'restoreMeeting': self.restore_meeting,
+            'deleteMeeting': self.delete_meeting,
             'ask': self.ask,
             'beginQuestion': self.begin_question,
             'resumeQuestion': self.resume_question,
@@ -635,6 +636,20 @@ class DesktopBridge:
         meeting = required_text(payload, 'meetingId', 80)
         self.store.restore(self.principal, meeting)
         return self._selection(meeting)
+
+    def delete_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id:
+            raise DesktopError('The sample meeting cannot be permanently deleted.')
+        capture = self._current_capture()
+        if capture and capture.meeting == meeting:
+            raise DesktopError('Stop recording before permanently deleting a meeting.')
+        row = self.store.metadata(self.principal, meeting)
+        if row.get('trashed_at') is None:
+            raise DesktopError('Move the meeting to Trash before permanently deleting it.')
+        self.store.cleanup(self.principal, meeting)
+        remaining = self._meetings()
+        return self.demo({}) if not remaining else self._selection(remaining[0]['id'])
 
     def _assistant_for(self, meeting):
         return self.local_assistant if meeting == self.sample_id and self._sample_is_local() else self.assistant

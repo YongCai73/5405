@@ -948,10 +948,16 @@ function renderTrash() {
   list.replaceChildren(...state.trashedMeetings.map((meeting) => {
     const row = make("div", "trash-row");
     row.append(make("strong", "", titleFor(meeting)));
+    const actions = make("div", "trash-row-actions");
     const restore = make("button", "button button-outline", "Restore");
     restore.type = "button";
     restore.dataset.restoreMeeting = meeting.id;
-    row.append(restore);
+    const remove = make("button", "button button-danger", "Delete");
+    remove.type = "button";
+    remove.dataset.deleteMeeting = meeting.id;
+    remove.setAttribute("aria-label", "Permanently delete " + titleFor(meeting));
+    actions.append(restore, remove);
+    row.append(actions);
     return row;
   }));
 }
@@ -1016,11 +1022,29 @@ byId("confirm-trash-meeting").addEventListener("click", () => {
 });
 byId("trash-list").addEventListener("click", (event) => {
   const restore = event.target.closest("button[data-restore-meeting]");
-  if (!restore) return;
-  void action("restore", async () => {
-    applyCollection(await bridge("restoreMeeting", { meetingId: restore.dataset.restoreMeeting }));
+  if (restore) {
+    void action("restore", async () => {
+      applyCollection(await bridge("restoreMeeting", { meetingId: restore.dataset.restoreMeeting }));
+      renderTrash();
+      toast("Meeting restored.");
+    });
+    return;
+  }
+  const remove = event.target.closest("button[data-delete-meeting]");
+  const meeting = state.trashedMeetings.find((item) => item.id === remove?.dataset.deleteMeeting);
+  if (!meeting) return;
+  state.managedMeetingId = meeting.id;
+  byId("permanent-delete-name").textContent = titleFor(meeting);
+  byId("permanent-delete-dialog").showModal();
+});
+byId("confirm-permanent-delete").addEventListener("click", () => {
+  const meeting = state.trashedMeetings.find((item) => item.id === state.managedMeetingId);
+  if (!meeting) return;
+  byId("permanent-delete-dialog").close();
+  void action("delete", async () => {
+    applyCollection(await bridge("deleteMeeting", { meetingId: meeting.id }));
     renderTrash();
-    toast("Meeting restored.");
+    toast("Meeting permanently deleted.");
   });
 });
 byId("load-sample").addEventListener("click", () => {

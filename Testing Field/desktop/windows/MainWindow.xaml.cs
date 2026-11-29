@@ -11,7 +11,7 @@ public partial class MainWindow : Window
 {
     private static readonly HashSet<string> Actions = new(StringComparer.Ordinal)
     {
-        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "ask", "summary", "export", "importAudio",
+        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "deleteMeeting", "ask", "summary", "export", "importAudio",
         "devices", "startRecording", "stopRecording", "beginQuestion", "resumeQuestion", "questionHistory", "correctTranscript",
         "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "testModel", "deleteApiKey", "usage",
     };

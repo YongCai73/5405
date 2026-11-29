@@ -125,6 +125,8 @@ body.resizing-panes, body.resizing-panes * { cursor: col-resize !important; user
 .icon { display: inline-block; flex-shrink: 0; position: relative; width: 16px; height: 16px; vertical-align: middle; }
 .icon-note::before { content: ""; position: absolute; inset: 2px 3px; border: 1.3px solid currentColor; border-radius: 2px; }
 .icon-note::after { content: ""; position: absolute; top: 6px; left: 6px; width: 4px; height: 1px; background: currentColor; box-shadow: 0 3px currentColor; }
+.icon-trash::before { content: ""; position: absolute; left: 4px; right: 4px; top: 5px; bottom: 2px; border: 1.35px solid currentColor; border-top: 0; border-radius: 0 0 2px 2px; }
+.icon-trash::after { content: ""; position: absolute; left: 3px; right: 3px; top: 3px; height: 1.35px; border-radius: 2px; background: currentColor; box-shadow: 4px -2px 0 -0.1px currentColor, -4px -2px 0 -0.1px currentColor; }
 .icon-search::before { content: ""; position: absolute; width: 8px; height: 8px; border: 1.35px solid currentColor; border-radius: 50%; top: 2px; left: 1px; }
 .icon-search::after { content: ""; position: absolute; width: 5px; height: 1.35px; background: currentColor; transform: rotate(45deg); top: 11.5px; left: 9px; border-radius: 1px; }
 
@@ -287,6 +289,9 @@ dialog .record-option { display: flex; align-items: center; gap: 6px; font-weigh
 .trash-list { display: grid; gap: 7px; max-height: 40vh; overflow: auto; margin-top: 12px; }
 .trash-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .trash-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.trash-row-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+.trash-row-actions .button { min-height: 29px; padding: 0 8px; }
+.delete-meeting-name { margin-top: 10px; color: var(--body); font-size: 12px; font-weight: 680; overflow-wrap: anywhere; }
 .dialog-hint, .source-label { font-size: 12px; color: var(--muted); line-height: 1.45; }
 blockquote { margin: 10px 0 0; padding: 6px 0 6px 12px; border-left: 3px solid var(--border-strong); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
 .toast {

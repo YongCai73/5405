@@ -72,6 +72,15 @@ def test_desktop_meeting_management_keeps_trash_reversible(tmp_path):
     assert restored['meeting']['id'] == first
     assert restored['meeting']['title'] == 'Architecture review'
     assert restored['trashedMeetings'] == []
+    deleted = run_bridge(data, [
+        ('deleteMeeting', {'meetingId': first}),
+        ('trashMeeting', {'meetingId': first}),
+        ('deleteMeeting', {'meetingId': first}),
+    ])
+    assert deleted[0]['ok'] is False
+    assert deleted[1]['ok'] is True and deleted[2]['ok'] is True
+    assert all(row['id'] != first for row in deleted[2]['result']['meetings'])
+    assert all(row['id'] != first for row in deleted[2]['result']['trashedMeetings'])
 
 
 def test_desktop_transcript_correction_appends_a_revision_and_rejects_stale_rows(tmp_path):
