@@ -93,10 +93,18 @@ body.resizing-panes, body.resizing-panes * { cursor: col-resize !important; user
 .meeting-heading h2, .meeting-heading span { font-size: 11px; font-weight: 690; }
 .meeting-heading h2 { text-transform: uppercase; letter-spacing: .085em; }
 .meeting-heading-controls { display: flex; align-items: center; gap: 5px; }
+.new-group-button { border: 0; border-radius: 5px; padding: 2px 4px; background: transparent; color: var(--accent-dark); font: inherit; font-size: 10px; font-weight: 680; }
+.new-group-button:hover, .new-group-button:focus-visible { background: var(--wash); }
 #meeting-sort { width: auto; min-height: 0; padding: 1px 14px 1px 3px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .meeting-list { flex: 1; min-height: 0; overflow: auto; padding: 1px 1px 6px; }
 .meeting-list button:focus-visible { outline-offset: -2px; }
+.meeting-group { margin: 0 0 9px; }
+.meeting-group-heading { display: flex; align-items: center; min-height: 25px; padding: 1px 7px 3px; color: var(--muted); }
+.meeting-group-heading h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 1.25; font-weight: 720; letter-spacing: .055em; text-transform: uppercase; }
+.group-more { width: 24px; height: 23px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 15px; }
+.group-more:hover, .group-more:focus-visible { background: var(--wash); color: var(--accent-dark); }
+.group-empty { margin: 0 7px 5px; color: var(--muted); font-size: 11px; font-style: italic; }
 .meeting-row { display: flex; align-items: stretch; gap: 2px; margin-bottom: 4px; }
 .meeting-item {
   flex: 1; min-width: 0; min-height: 52px; padding: 8px 7px;
@@ -119,8 +127,6 @@ body.resizing-panes, body.resizing-panes * { cursor: col-resize !important; user
 .sidebar-footer { margin: 8px 3px 0; border-top: 1px solid var(--line); padding-top: 8px; }
 .sample-button { border: 0; padding: 9px 4px; width: 100%; display: flex; align-items: center; gap: 8px; background: transparent; text-align: left; color: var(--secondary); font-size: 12px; border-radius: 7px; }
 .sample-button:hover { background: var(--wash); color: var(--accent-dark); }
-.local-state { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; padding: 9px 4px 0; }
-.local-state span { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--accent); }
 
 .icon { display: inline-block; flex-shrink: 0; position: relative; width: 16px; height: 16px; vertical-align: middle; }
 .icon-note::before { content: ""; position: absolute; inset: 2px 3px; border: 1.3px solid currentColor; border-radius: 2px; }

@@ -32,11 +32,13 @@ function bridge(action, payload = {}) {
 
 const state = {
   meetings: [],
+  groups: [],
   trashedMeetings: [],
   meeting: null,
   selectedId: null,
   meetingSort: "recent",
   managedMeetingId: null,
+  managedGroupId: null,
   loading: true,
   busy: null,
   selection: 0,
@@ -235,6 +237,7 @@ function updateRecording(detail) {
 
 function applyCollection(result) {
   state.meetings = result.meetings || [];
+  state.groups = result.groups || [];
   state.trashedMeetings = result.trashedMeetings || [];
   state.meeting = result.meeting || null;
   state.selectedId = state.meeting?.id || null;
@@ -271,7 +274,7 @@ function renderMeetings() {
     if (Boolean(a.pinned) !== Boolean(b.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
     return state.meetingSort === "title" ? titleFor(a).localeCompare(titleFor(b), undefined, { sensitivity: "base" }) : 0;
   });
-  for (const meeting of meetings) {
+  const appendMeeting = (meeting, target) => {
     const row = make("div", "meeting-row");
     const item = make("button", "meeting-item");
     item.type = "button";
@@ -297,8 +300,29 @@ function renderMeetings() {
       manage.title = "Manage meeting";
       row.append(manage);
     }
-    fragment.append(row);
-  }
+    target.append(row);
+  };
+  const appendGroup = (group, rows, ungrouped = false) => {
+    const section = make("section", "meeting-group");
+    const heading = make("div", "meeting-group-heading");
+    heading.append(make("h3", "", ungrouped ? "Ungrouped" : group.title));
+    if (!ungrouped) {
+      const manage = make("button", "group-more", "⋯");
+      manage.type = "button";
+      manage.dataset.groupManage = group.id;
+      manage.setAttribute("aria-label", "Manage group " + group.title);
+      manage.title = "Manage group";
+      heading.append(manage);
+    }
+    section.append(heading);
+    if (rows.length) rows.forEach((meeting) => appendMeeting(meeting, section));
+    else if (!ungrouped) section.append(make("p", "group-empty", "No meetings yet"));
+    fragment.append(section);
+  };
+  const knownGroups = new Set(state.groups.map((group) => group.id));
+  for (const group of state.groups) appendGroup(group, meetings.filter((meeting) => meeting.groupId === group.id));
+  const ungrouped = meetings.filter((meeting) => !meeting.groupId || !knownGroups.has(meeting.groupId));
+  if (ungrouped.length || !state.groups.length) appendGroup(null, ungrouped, true);
   list.replaceChildren(fragment);
   list.scrollTop = scroll;
   if (focused) {
@@ -313,7 +337,7 @@ function renderControls() {
   const recording = meeting && state.recordingId === meeting.id;
   const busy = state.busy !== null;
   byId("new-meeting").disabled = busy || state.loading;
-  byId("load-sample").disabled = busy || state.loading;
+  byId("new-group").disabled = busy || state.loading;
   byId("record-button").disabled = !meeting || meeting.mode === "sample" || busy || (state.recordingId !== null && !recording);
   byId("record-button").title = meeting?.mode === "sample" ? "Create a meeting to record audio" : "";
   byId("record-button").classList.toggle("is-recording", Boolean(recording));
@@ -930,6 +954,28 @@ function managedMeeting() {
   return state.meetings.find((meeting) => meeting.id === state.managedMeetingId) || null;
 }
 
+function managedGroup() {
+  return state.groups.find((group) => group.id === state.managedGroupId) || null;
+}
+
+function applyGrouping(result) {
+  state.meetings = result.meetings || state.meetings;
+  state.groups = result.groups || state.groups;
+  renderMeetings();
+}
+
+function openGroupDialog(group = null) {
+  state.managedGroupId = group?.id || null;
+  byId("group-dialog-title").textContent = group ? "Edit group" : "New group";
+  byId("group-name").value = group?.title || "";
+  byId("save-group").textContent = group ? "Save group" : "Create group";
+  byId("delete-group").hidden = !group;
+  byId("group-dialog-hint").textContent = group
+    ? "Deleting a group keeps its meetings and returns them to Ungrouped."
+    : "Groups only organize the sidebar. They do not move or duplicate your meeting data.";
+  byId("group-dialog").showModal();
+}
+
 function openMeetingMenu(meetingId) {
   const meeting = state.meetings.find((item) => item.id === meetingId);
   if (!meeting || meeting.mode === "sample") return;
@@ -963,6 +1009,11 @@ function renderTrash() {
 }
 
 byId("meeting-list").addEventListener("click", (event) => {
+  const groupManage = event.target.closest("button[data-group-manage]");
+  if (groupManage && !state.busy) {
+    openGroupDialog(state.groups.find((group) => group.id === groupManage.dataset.groupManage));
+    return;
+  }
   const manage = event.target.closest("button[data-meeting-manage]");
   if (manage && !state.busy) {
     openMeetingMenu(manage.dataset.meetingManage);
@@ -1006,6 +1057,56 @@ byId("pin-meeting").addEventListener("click", () => {
     toast(meeting.pinned ? "Meeting unpinned." : "Meeting pinned.");
   });
 });
+byId("move-meeting-group").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  const select = byId("meeting-group-select");
+  select.replaceChildren();
+  const ungrouped = make("option", "", "Ungrouped");
+  ungrouped.value = "";
+  select.append(ungrouped);
+  for (const group of state.groups) {
+    const option = make("option", "", group.title);
+    option.value = group.id;
+    select.append(option);
+  }
+  select.value = meeting.groupId || "";
+  byId("meeting-group-name").textContent = titleFor(meeting);
+  byId("meeting-group-dialog").showModal();
+});
+byId("meeting-group-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  const groupId = byId("meeting-group-select").value || null;
+  byId("meeting-group-dialog").close();
+  void action("group meeting", async () => {
+    applyCollection(await bridge("assignMeetingGroup", { meetingId: meeting.id, groupId }));
+    toast(groupId ? "Meeting moved to its group." : "Meeting moved to Ungrouped.");
+  });
+});
+byId("new-group").addEventListener("click", () => openGroupDialog());
+byId("group-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const title = byId("group-name").value.trim();
+  const group = managedGroup();
+  if (!title) return;
+  byId("group-dialog").close();
+  void action("save group", async () => {
+    applyGrouping(await bridge(group ? "renameGroup" : "createGroup", group ? { groupId: group.id, title } : { title }));
+    toast(group ? "Group renamed." : "Group created.");
+  });
+});
+byId("delete-group").addEventListener("click", () => {
+  const group = managedGroup();
+  if (!group || !window.confirm("Delete '" + group.title + "'? Its meetings will stay and return to Ungrouped.")) return;
+  byId("group-dialog").close();
+  void action("delete group", async () => {
+    applyGrouping(await bridge("deleteGroup", { groupId: group.id }));
+    toast("Group deleted. Its meetings are still available under Ungrouped.");
+  });
+});
 byId("trash-meeting").addEventListener("click", () => {
   if (!managedMeeting()) return;
   byId("meeting-menu-dialog").close();
@@ -1046,9 +1147,6 @@ byId("confirm-permanent-delete").addEventListener("click", () => {
     renderTrash();
     toast("Meeting permanently deleted.");
   });
-});
-byId("load-sample").addEventListener("click", () => {
-  void action("demo", async () => { applyCollection(await bridge("demo")); });
 });
 byId("new-meeting").addEventListener("click", () => {
   byId("new-form").reset();

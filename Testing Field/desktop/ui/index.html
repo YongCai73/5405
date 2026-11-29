@@ -16,15 +16,13 @@
         <span>Meeting Copilot</span>
       </div>
       <button type="button" class="button new-meeting" id="new-meeting"><span class="plus" aria-hidden="true">+</span> New meeting</button>
-      <div class="meeting-heading"><h2>Meetings</h2><span class="meeting-heading-controls"><label class="visually-hidden" for="meeting-sort">Sort meetings</label><select id="meeting-sort" aria-label="Sort meetings"><option value="recent">Recent</option><option value="title">Name</option></select><span id="meeting-count"></span></span></div>
+      <div class="meeting-heading"><h2>Meetings</h2><span class="meeting-heading-controls"><button type="button" class="new-group-button" id="new-group">+ Group</button><label class="visually-hidden" for="meeting-sort">Sort meetings</label><select id="meeting-sort" aria-label="Sort meetings"><option value="recent">Recent</option><option value="title">Name</option></select><span id="meeting-count"></span></span></div>
       <nav class="meeting-list" id="meeting-list" aria-label="Meeting list"></nav>
       <div class="sidebar-footer">
         <button type="button" class="sample-button" id="open-trash"><svg class="trash-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M6.25 4.5V3.2h3.5v1.3M5 6l.55 7h4.9L11 6M7 8v3M9 8v3" /></svg>Trash</button>
-        <button type="button" class="sample-button" id="load-sample"><span class="icon icon-note" aria-hidden="true"></span> Open sample meeting</button>
         <button type="button" class="sample-button" id="open-suggest"><span class="footer-symbol" aria-hidden="true">✦</span> Suggest improvements</button>
         <button type="button" class="sample-button" id="open-usage"><span class="footer-symbol" aria-hidden="true">◔</span> Usage</button>
         <button type="button" class="sample-button" id="open-settings"><span class="footer-symbol" aria-hidden="true">⚙</span> Settings</button>
-        <div class="local-state"><span></span> Local workspace</div>
       </div>
     </aside>
 
@@ -124,7 +122,26 @@
   <dialog id="meeting-menu-dialog" aria-labelledby="meeting-menu-title">
     <div class="dialog-header"><h2 id="meeting-menu-title">Manage meeting</h2><button type="button" class="close-button" data-close="meeting-menu-dialog" aria-label="Close">×</button></div>
     <p class="dialog-hint" id="meeting-menu-name"></p>
-    <div class="meeting-menu-actions"><button type="button" class="button button-outline" id="rename-meeting">Rename</button><button type="button" class="button button-outline" id="pin-meeting">Pin</button><button type="button" class="button button-danger" id="trash-meeting">Move to Trash</button></div>
+    <div class="meeting-menu-actions"><button type="button" class="button button-outline" id="rename-meeting">Rename</button><button type="button" class="button button-outline" id="move-meeting-group">Move to group</button><button type="button" class="button button-outline" id="pin-meeting">Pin</button><button type="button" class="button button-danger" id="trash-meeting">Move to Trash</button></div>
+  </dialog>
+
+  <dialog id="meeting-group-dialog" aria-labelledby="meeting-group-title">
+    <form id="meeting-group-form">
+      <div class="dialog-header"><h2 id="meeting-group-title">Move meeting</h2><button type="button" class="close-button" data-close="meeting-group-dialog" aria-label="Close">×</button></div>
+      <p class="dialog-hint" id="meeting-group-name"></p>
+      <label for="meeting-group-select">Group</label><select id="meeting-group-select"></select>
+      <p class="dialog-hint">Ungrouped meetings stay in the main list.</p>
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close="meeting-group-dialog">Cancel</button><button type="submit" class="button button-primary">Move meeting</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="group-dialog" aria-labelledby="group-dialog-title">
+    <form id="group-form">
+      <div class="dialog-header"><h2 id="group-dialog-title">New group</h2><button type="button" class="close-button" data-close="group-dialog" aria-label="Close">×</button></div>
+      <label for="group-name">Group name</label><input id="group-name" maxlength="80" required autocomplete="off" placeholder="e.g. Thesis research">
+      <p class="dialog-hint" id="group-dialog-hint">Groups only organize the sidebar. They do not move or duplicate your meeting data.</p>
+      <div class="dialog-actions"><button type="button" class="button button-danger" id="delete-group" hidden>Delete group</button><button type="button" class="button button-outline" data-close="group-dialog">Cancel</button><button type="submit" class="button button-primary" id="save-group">Create group</button></div>
+    </form>
   </dialog>
 
   <dialog id="rename-meeting-dialog" aria-labelledby="rename-meeting-title">

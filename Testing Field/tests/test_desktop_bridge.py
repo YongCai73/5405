@@ -83,6 +83,25 @@ def test_desktop_meeting_management_keeps_trash_reversible(tmp_path):
     assert all(row['id'] != first for row in deleted[2]['result']['trashedMeetings'])
 
 
+def test_desktop_meeting_groups_only_organize_owned_meetings(tmp_path):
+    data = tmp_path / 'Meeting Copilot'
+    created = run_bridge(data, [('create', {'title': 'Research review'})])
+    meeting = created[0]['result']['meeting']['id']
+    groups = run_bridge(data, [('createGroup', {'title': 'Thesis'})])
+    group = groups[0]['result']['groups'][0]
+    assert group['title'] == 'Thesis'
+
+    assigned = run_bridge(data, [('assignMeetingGroup', {'meetingId': meeting, 'groupId': group['id']})])
+    matching = next(row for row in assigned[0]['result']['meetings'] if row['id'] == meeting)
+    assert matching['groupId'] == group['id']
+
+    deleted = run_bridge(data, [('deleteGroup', {'groupId': group['id']})])
+    matching = next(row for row in deleted[0]['result']['meetings'] if row['id'] == meeting)
+    assert deleted[0]['result']['groups'] == []
+    assert matching['groupId'] is None
+    assert matching['title'] == 'Research review'
+
+
 def test_desktop_transcript_correction_appends_a_revision_and_rejects_stale_rows(tmp_path):
     workspace = tmp_path / 'Meeting Copilot'
     data = workspace / 'data'

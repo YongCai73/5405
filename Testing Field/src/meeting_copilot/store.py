@@ -35,7 +35,8 @@ class Store:
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
         PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT,pinned INTEGER NOT NULL DEFAULT 0,trashed_at REAL,updated_at REAL NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT,pinned INTEGER NOT NULL DEFAULT 0,trashed_at REAL,updated_at REAL NOT NULL DEFAULT 0,group_id TEXT);
+        CREATE TABLE IF NOT EXISTS meeting_groups(id TEXT PRIMARY KEY,owner TEXT,title TEXT,created_at REAL,updated_at REAL,UNIQUE(owner,title));
         CREATE TABLE IF NOT EXISTS acl(meeting TEXT REFERENCES meetings ON DELETE CASCADE,user TEXT,PRIMARY KEY(meeting,user));
         CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,meeting TEXT REFERENCES meetings ON DELETE CASCADE,root TEXT,owner TEXT,active INTEGER);
         CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
@@ -60,6 +61,8 @@ class Store:
             self.db.execute('ALTER TABLE meetings ADD COLUMN trashed_at REAL')
         if 'updated_at' not in columns:
             self.db.execute('ALTER TABLE meetings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
+        if 'group_id' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN group_id TEXT')
         self.db.commit()
         # Additive v0.1 upgrade: preserve existing answers as prior turns. Old
         # snapshots have turn cutoff zero; only new snapshots may consume them.
@@ -151,6 +154,45 @@ class Store:
         with self.tx() as db:
             self._check(user,meeting,True)
             db.execute('UPDATE meetings SET trashed_at=NULL,updated_at=? WHERE id=?',(time.time(),meeting))
+
+    def _group(self, db, user, group):
+        row = db.execute('SELECT id FROM meeting_groups WHERE id=? AND owner=?', (group, user)).fetchone()
+        if row is None: raise Denied('meeting group access denied')
+
+    def list_groups(self,user):
+        with self.read():
+            return [dict(row) for row in self.db.execute(
+                'SELECT id,title FROM meeting_groups WHERE owner=? ORDER BY title COLLATE NOCASE,id LIMIT 50', (user,))]
+
+    def create_group(self,user,group,title):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', group): raise ValueError('invalid group ID')
+        title=' '.join(str(title).split())
+        if not title or len(title)>80: raise ValueError('invalid group title')
+        with self.tx() as db:
+            now=time.time()
+            db.execute('INSERT INTO meeting_groups(id,owner,title,created_at,updated_at) VALUES(?,?,?,?,?)',
+                       (group,user,title,now,now))
+
+    def rename_group(self,user,group,title):
+        title=' '.join(str(title).split())
+        if not title or len(title)>80: raise ValueError('invalid group title')
+        with self.tx() as db:
+            self._group(db,user,group)
+            db.execute('UPDATE meeting_groups SET title=?,updated_at=? WHERE id=?',(title,time.time(),group))
+
+    def delete_group(self,user,group):
+        with self.tx() as db:
+            self._group(db,user,group)
+            db.execute('UPDATE meetings SET group_id=NULL,updated_at=? WHERE owner=? AND group_id=?',
+                       (time.time(),user,group))
+            db.execute('DELETE FROM meeting_groups WHERE id=?',(group,))
+
+    def assign_group(self,user,meeting,group):
+        if group is not None and (not isinstance(group,str) or not group): raise ValueError('invalid meeting group')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            if group is not None: self._group(db,user,group)
+            db.execute('UPDATE meetings SET group_id=?,updated_at=? WHERE id=?',(group,time.time(),meeting))
 
     def grant(self,user,meeting,other,allow=True):
         with self.tx() as db:

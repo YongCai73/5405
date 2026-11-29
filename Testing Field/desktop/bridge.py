@@ -427,6 +427,10 @@ class DesktopBridge:
             'trashMeeting': self.trash_meeting,
             'restoreMeeting': self.restore_meeting,
             'deleteMeeting': self.delete_meeting,
+            'createGroup': self.create_group,
+            'renameGroup': self.rename_group,
+            'deleteGroup': self.delete_group,
+            'assignMeetingGroup': self.assign_meeting_group,
             'ask': self.ask,
             'beginQuestion': self.begin_question,
             'resumeQuestion': self.resume_question,
@@ -458,12 +462,16 @@ class DesktopBridge:
     def _meetings(self, *, trashed=False):
         return [self._meeting_header(row) for row in self.store.list_meetings(self.principal, trashed=trashed)]
 
+    def _groups(self):
+        return self.store.list_groups(self.principal)
+
     def _meeting_header(self, row):
         sample = row['id'] == self.sample_id
         title = 'Atlas technical design' if sample else row['title']
         return {
             'id': row['id'], 'title': title, 'mode': 'sample' if sample else 'local',
             'pinned': bool(row.get('pinned', False)),
+            'groupId': row.get('group_id'),
             **self._answer_mode(row['id']),
         }
 
@@ -583,13 +591,19 @@ class DesktopBridge:
         return detail
 
     def _selection(self, meeting):
-        return {'meetings': self._meetings(), 'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meeting)}
+        return {
+            'meetings': self._meetings(), 'groups': self._groups(),
+            'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meeting),
+        }
 
     def bootstrap(self, _payload):
         meetings = self._meetings()
         if not meetings:
             return self.demo({})
-        return {'meetings': meetings, 'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meetings[0]['id'])}
+        return {
+            'meetings': meetings, 'groups': self._groups(),
+            'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meetings[0]['id']),
+        }
 
     def demo(self, _payload):
         from meeting_copilot.replay import seed
@@ -650,6 +664,33 @@ class DesktopBridge:
         self.store.cleanup(self.principal, meeting)
         remaining = self._meetings()
         return self.demo({}) if not remaining else self._selection(remaining[0]['id'])
+
+    def _grouping(self):
+        return {'meetings': self._meetings(), 'groups': self._groups()}
+
+    def create_group(self, payload):
+        self.store.create_group(self.principal, uuid.uuid4().hex, required_text(payload, 'title', 80))
+        return self._grouping()
+
+    def rename_group(self, payload):
+        self.store.rename_group(
+            self.principal, required_text(payload, 'groupId', 80), required_text(payload, 'title', 80),
+        )
+        return self._grouping()
+
+    def delete_group(self, payload):
+        self.store.delete_group(self.principal, required_text(payload, 'groupId', 80))
+        return self._grouping()
+
+    def assign_meeting_group(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id:
+            raise DesktopError('The sample meeting cannot be moved into a group.')
+        group = payload.get('groupId')
+        if group is not None:
+            group = required_text(payload, 'groupId', 80)
+        self.store.assign_group(self.principal, meeting, group)
+        return self._selection(meeting)
 
     def _assistant_for(self, meeting):
         return self.local_assistant if meeting == self.sample_id and self._sample_is_local() else self.assistant
