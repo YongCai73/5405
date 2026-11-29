@@ -346,9 +346,9 @@ test('an answer shows its skill and can be rated, with a note for a negative rat
 test('a model is set up once in Settings: provider defaults, key cleared at once, hint goes away', async () => {
   const app = await application();
   const presets = [
-    { id: 'local', label: 'Local only (no model)', provider: 'demo', model: '', baseUrl: '' },
-    { id: 'deepseek', label: 'DeepSeek', provider: 'openai', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1' },
-    { id: 'custom', label: 'Other OpenAI-compatible', provider: 'openai', model: '', baseUrl: '' },
+    { id: 'local', label: 'Local only (no model)', provider: 'demo', model: '', baseUrl: '', models: [] },
+    { id: 'deepseek', label: 'DeepSeek', provider: 'openai', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-flash', 'deepseek-chat'] },
+    { id: 'custom', label: 'Other OpenAI-compatible', provider: 'openai', model: '', baseUrl: '', models: [] },
   ];
   const unset = {
     provider: 'demo', providerLabel: 'Local extractive', model: '', baseUrl: '', sendEvidence: false, preset: 'local',
@@ -378,11 +378,23 @@ test('a model is set up once in Settings: provider defaults, key cleared at once
   const select = app.nodes.get('model-preset');
   select.value = 'deepseek';
   select.dispatch('change');
-  assert.equal(app.nodes.get('model-name').value, 'deepseek-flash');
+  assert.equal(app.nodes.get('model-choice').value, 'deepseek-flash');
+  assert.equal(app.nodes.get('custom-model-row').hidden, true);
+  assert.equal(app.nodes.get('model-name').value, '');
   assert.equal(app.nodes.get('model-base-url').value, 'https://api.deepseek.com/v1');
   assert.equal(app.nodes.get('model-name').disabled, false);
   assert.equal(app.nodes.get('model-consent').checked, false);
   assert.match(app.nodes.get('settings-key-status').textContent, /kept per provider and never reused/);
+
+  // A custom OpenAI-compatible provider needs an endpoint, so it stays visible
+  // without a redundant hide/show toggle.
+  select.value = 'custom';
+  select.dispatch('change');
+  assert.equal(app.nodes.get('toggle-endpoint').hidden, true);
+  assert.equal(app.nodes.get('endpoint-settings').hidden, false);
+  assert.equal(app.nodes.get('endpoint-required').textContent, '(required)');
+  select.value = 'deepseek';
+  select.dispatch('change');
 
   app.responses.set('saveModelSettings', ready);
   app.responses.set('meeting', withSegments());

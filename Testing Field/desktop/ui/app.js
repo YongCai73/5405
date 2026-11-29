@@ -1005,19 +1005,69 @@ async function openUsage() {
 }
 byId("open-usage").addEventListener("click", () => { void openUsage(); });
 byId("refresh-usage").addEventListener("click", () => { void openUsage(); });
+function chosenPreset(id = byId("model-preset").value) {
+  return (state.settings?.presets || []).find((preset) => preset.id === id);
+}
+function renderModelChoice(presetId, model) {
+  const preset = chosenPreset(presetId);
+  const models = Array.isArray(preset?.models) ? preset.models.filter((value) => typeof value === "string" && value) : [];
+  const local = presetId === "local";
+  const known = models.includes(model);
+  const select = byId("model-choice");
+  select.replaceChildren(...models.map((value) => {
+    const option = make("option", "", value);
+    option.value = value;
+    return option;
+  }));
+  const custom = make("option", "", "Custom model name…");
+  custom.value = "__custom__";
+  select.append(custom);
+  select.value = local ? "__custom__" : (known ? model : "__custom__");
+  byId("model-name").value = known ? "" : model;
+  byId("custom-model-row").hidden = local || known;
+}
+function selectedModelName() {
+  return byId("model-choice").value === "__custom__" ? byId("model-name").value.trim() : byId("model-choice").value;
+}
+function renderEndpointSettings(presetId) {
+  const local = presetId === "local";
+  const required = presetId === "custom";
+  const expanded = required || byId("toggle-endpoint").dataset.expanded === "true";
+  // A custom compatible endpoint cannot work without its URL, so keep its field
+  // plainly visible rather than offering a misleading hide/show control.
+  byId("toggle-endpoint").hidden = local || required;
+  byId("toggle-endpoint").disabled = local || required;
+  byId("toggle-endpoint").textContent = expanded ? "Hide advanced connection settings" : "Advanced connection settings";
+  byId("endpoint-settings").hidden = local || !expanded;
+  byId("endpoint-required").textContent = required ? "(required)" : "(optional)";
+  byId("endpoint-hint").textContent = required
+    ? "This provider needs its OpenAI-compatible endpoint, for example a company gateway or local server."
+    : "Most providers use their default address. Change this only for a compatible gateway, proxy or local server.";
+}
 byId("model-preset").addEventListener("change", (event) => {
-  const preset = (state.settings?.presets || []).find((row) => row.id === event.target.value);
+  const preset = chosenPreset(event.target.value);
   if (!preset) return;
   // Switching provider starts from that provider's defaults; the saved one keeps its saved values.
   const saved = state.settings.preset === preset.id;
-  byId("model-name").value = saved ? state.settings.model : preset.model;
+  renderModelChoice(preset.id, saved ? state.settings.model : preset.model);
   byId("model-base-url").value = saved ? state.settings.baseUrl : preset.baseUrl;
+  byId("toggle-endpoint").dataset.expanded = preset.id === "custom" ? "true" : "false";
   if (!saved) byId("model-consent").checked = false;
   byId("model-test-status").textContent = "";
   renderModelFields(preset.id);
   if (!saved && preset.id !== "local") {
     byId("settings-key-status").textContent = "Keys are kept per provider and never reused for another one. Paste this provider's key.";
   } else if (saved) renderSettings(state.settings);
+});
+byId("model-choice").addEventListener("change", () => {
+  const custom = byId("model-choice").value === "__custom__";
+  byId("custom-model-row").hidden = !custom;
+  if (!custom) byId("model-name").value = "";
+});
+byId("toggle-endpoint").addEventListener("click", () => {
+  const toggle = byId("toggle-endpoint");
+  toggle.dataset.expanded = toggle.dataset.expanded === "true" ? "false" : "true";
+  renderEndpointSettings(byId("model-preset").value);
 });
 byId("model-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1027,7 +1077,7 @@ byId("model-form").addEventListener("submit", (event) => {
   field.value = "";
   const payload = {
     preset: byId("model-preset").value,
-    model: byId("model-name").value.trim(),
+    model: selectedModelName(),
     baseUrl: byId("model-base-url").value.trim(),
     sendEvidence: byId("model-consent").checked,
     researchRetries: wholeNumber("research-retries", state.settings.researchRetriesLimit ?? 5),
@@ -1184,6 +1234,7 @@ function optionalPrice(id) {
 function renderModelFields(presetId) {
   const local = presetId === "local";
   const settings = state.settings;
+  byId("model-choice").disabled = local;
   byId("model-name").disabled = local;
   byId("model-base-url").disabled = local;
   byId("model-consent").disabled = local;
@@ -1195,6 +1246,7 @@ function renderModelFields(presetId) {
   byId("remove-key").disabled = !settings.keySaved;
   // Testing uses what is saved, so it is offered for the saved provider only.
   byId("test-model").disabled = settings.provider === "demo" || settings.preset !== presetId;
+  renderEndpointSettings(presetId);
 }
 
 function renderSettings(settings) {
@@ -1212,8 +1264,9 @@ function renderSettings(settings) {
     return option;
   }));
   select.value = settings.preset;
-  byId("model-name").value = settings.model;
+  renderModelChoice(settings.preset, settings.model);
   byId("model-base-url").value = settings.baseUrl;
+  byId("toggle-endpoint").dataset.expanded = settings.preset === "custom" ? "true" : "false";
   byId("model-consent").checked = settings.sendEvidence;
   byId("research-retries").value = String(settings.researchRetries ?? 1);
   byId("tool-rounds").value = String(settings.toolRounds ?? 1);

@@ -41,12 +41,15 @@ PROVIDER_MESSAGES = {
 # Choices offered in Settings. The DeepSeek values are the ones recorded in
 # results/live-deepseek-validation-2026-11-27.md; the others are starting points to edit.
 MODEL_PRESETS = (
-    {'id': 'local', 'label': 'Local only (no model)', 'provider': 'demo', 'model': '', 'baseUrl': ''},
+    {'id': 'local', 'label': 'Local only (no model)', 'provider': 'demo', 'model': '', 'baseUrl': '', 'models': ()},
     {'id': 'deepseek', 'label': 'DeepSeek', 'provider': 'openai', 'model': 'deepseek-flash',
-     'baseUrl': 'https://api.deepseek.com/v1'},
-    {'id': 'openai', 'label': 'OpenAI', 'provider': 'openai', 'model': '', 'baseUrl': ''},
-    {'id': 'anthropic', 'label': 'Anthropic', 'provider': 'anthropic', 'model': 'claude-fable-5-2', 'baseUrl': ''},
-    {'id': 'custom', 'label': 'Other OpenAI-compatible', 'provider': 'openai', 'model': '', 'baseUrl': ''},
+     'baseUrl': 'https://api.deepseek.com/v1',
+     'models': ('deepseek-flash', 'deepseek-chat', 'deepseek-reasoner')},
+    {'id': 'openai', 'label': 'OpenAI', 'provider': 'openai', 'model': 'gpt-6.1-sol', 'baseUrl': '',
+     'models': ('gpt-5.6', 'gpt-5.6-mini', 'gpt-5.6-nano', 'gpt-6.1', 'gpt-6.1-mini', 'gpt-6.1-sol')},
+    {'id': 'anthropic', 'label': 'Anthropic', 'provider': 'anthropic', 'model': 'claude-sonnet-4-6', 'baseUrl': '',
+     'models': ('claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-opus-4-6')},
+    {'id': 'custom', 'label': 'Other OpenAI-compatible', 'provider': 'openai', 'model': '', 'baseUrl': '', 'models': ()},
 )
 SUGGESTION_ACTIONS = {
     'preference': 'Save it as a wording preference.',

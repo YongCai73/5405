@@ -326,6 +326,10 @@ dialog#usage-dialog { max-height: 92vh; overflow: auto; }
 .usage-row { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 3px; }
 .usage-row strong { font-size: 12px; overflow-wrap: anywhere; }
 .usage-row span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.advanced-toggle { margin: 12px 0 4px; padding: 0; border: 0; background: transparent; color: var(--accent-dark); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.advanced-toggle:disabled { color: var(--muted); cursor: default; }
+#endpoint-settings { margin-top: 4px; }
+#endpoint-required { color: var(--danger); font-weight: 500; }
 #settings-provider, #model-test-status { overflow-wrap: anywhere; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
 dialog .setting-row label { margin: 0; font-weight: 500; line-height: 1.4; }
