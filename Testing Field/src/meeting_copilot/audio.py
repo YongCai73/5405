@@ -7,7 +7,7 @@ import time
 import uuid
 import wave
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from local_meeting_ai.adapters.audio_capture.factory import create_audio_capture_backend
 from local_meeting_ai.infrastructure.storage import MeetingStorage
@@ -120,6 +120,52 @@ def junk_reason(segment):
     no_speech=md.get('no_speech_prob');logprob=md.get('avg_logprob')
     if no_speech is not None and logprob is not None and no_speech>0.6 and logprob<-1.0:return 'no_speech'
     return None
+
+
+@dataclass(frozen=True)
+class SentenceSegment:
+    """A readable imported-transcript span while preserving its audio bounds."""
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+def sentence_segments(segments, *, pause_ms=1200, max_chars=240, max_duration_ms=12000):
+    """Merge adjacent ASR fragments into sentence-sized imported transcript rows.
+
+    Whisper's timestamps describe acoustic decoding boundaries, not grammar.  This
+    deliberately uses only its text, punctuation and timing: it never asks a model
+    to rewrite speech, and the resulting row still points at the full original
+    audio range.  A long pause, a terminal punctuation mark, or a size cap ends a
+    row so one missing full stop cannot create an unmanageably large citation.
+    """
+    import re
+
+    parts = []
+    start = end = None
+    for segment in segments:
+        text = ' '.join(str(getattr(segment, 'text', '') or '').split())
+        if not text:
+            continue
+        item_start = int(getattr(segment, 'start_ms'))
+        item_end = int(getattr(segment, 'end_ms'))
+        would_exceed_duration = parts and item_end - start > max_duration_ms
+        would_exceed_length = parts and len(' '.join([*parts, text])) > max_chars
+        if parts and (item_start - end > pause_ms or would_exceed_duration or would_exceed_length):
+            yield SentenceSegment(' '.join(parts), start, end)
+            parts = []
+            start = end = None
+        if start is None:
+            start = item_start
+        end = max(end if end is not None else item_end, item_end)
+        parts.append(text)
+        terminal = bool(re.search(r'[.!?]["\'\)\]]*$', text))
+        if terminal:
+            yield SentenceSegment(' '.join(parts), start, end)
+            parts = []
+            start = end = None
+    if parts:
+        yield SentenceSegment(' '.join(parts), start, end)
 
 class LocalASR:
     def __init__(self,root,model='tiny.en',allow_download=False,terms=()):

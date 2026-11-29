@@ -202,6 +202,40 @@ def test_junk_filter_drops_invented_fragments_and_keeps_real_speech():
     assert junk_reason(seg('Thanks.', 0, 2000, [0.4], no_speech=0.8, logprob=-1.5)) == 'no_speech'
 
 
+def test_imported_audio_groups_asr_fragments_into_readable_timed_sentences():
+    from meeting_copilot.audio import sentence_segments
+
+    rows = list(sentence_segments([
+        seg('We should choose', 0, 700),
+        seg('SQLite for the first release.', 710, 1900),
+        seg('It keeps deployment simple', 2200, 3000),
+        seg('and local.', 3010, 3600),
+        seg('A separate point', 6000, 6800),
+    ]))
+
+    assert [(row.text, row.start_ms, row.end_ms) for row in rows] == [
+        ('We should choose SQLite for the first release.', 0, 1900),
+        ('It keeps deployment simple and local.', 2200, 3600),
+        ('A separate point', 6000, 6800),
+    ]
+
+
+def test_imported_audio_does_not_make_a_large_paragraph_when_asr_misses_punctuation():
+    from meeting_copilot.audio import sentence_segments
+
+    rows = list(sentence_segments([
+        seg('This is still the same speaker', 0, 4000),
+        seg('and the recognizer did not add punctuation', 4100, 9000),
+        seg('so the next phrase starts a new readable row', 9100, 13000),
+    ]))
+
+    assert [row.text for row in rows] == [
+        'This is still the same speaker and the recognizer did not add punctuation',
+        'so the next phrase starts a new readable row',
+    ]
+    assert [(row.start_ms, row.end_ms) for row in rows] == [(0, 9000), (9100, 13000)]
+
+
 def test_local_asr_counts_dropped_junk(monkeypatch):
     import meeting_copilot.audio as audio
     from types import SimpleNamespace

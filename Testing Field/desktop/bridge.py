@@ -1085,7 +1085,7 @@ class DesktopBridge:
         return {'path': str(destination)}
 
     def import_audio(self, payload):
-        from meeting_copilot.audio import LocalASR
+        from meeting_copilot.audio import LocalASR, sentence_segments
 
         meeting = required_text(payload, 'meetingId', 80)
         if meeting == self.sample_id:
@@ -1099,7 +1099,7 @@ class DesktopBridge:
         asr = None
         try:
             asr = LocalASR(self.root, model=self.config.asr_model, allow_download=True)
-            segments = asr.transcribe(path)
+            segments = list(sentence_segments(asr.transcribe(path)))
         except Exception as exc:
             raise DesktopError('Could not transcribe this file. Check the audio format and the connection for the first model download.') from exc
         finally:

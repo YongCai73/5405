@@ -323,7 +323,7 @@ function renderTranscript() {
   else if (state.loading) showEmpty(empty, "Loading transcript…", "");
   else if (query) showEmpty(empty, "No matching segments", "Try a different search.");
   else if (state.meeting) {
-    if (state.busy === "import") showEmpty(empty, "Transcribing audio…", "The text will appear here when transcription finishes.");
+    if (state.busy === "import") showEmpty(empty, "Transcribing audio locally — no API key required.", "The first transcription may download a speech model.");
     else if (state.recordingId === state.meeting.id) {
       if (state.recordingStatuses.get(state.meeting.id)?.stalled) showEmpty(empty, "Waiting for microphone audio", "Check your microphone connection. You can stop recording or wait for audio to return.");
       else showEmpty(empty, "Listening for speech…", "Transcript segments appear here as they’re ready.");
