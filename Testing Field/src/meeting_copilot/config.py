@@ -34,11 +34,17 @@ class Config:
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
     asr_model: str = 'tiny.en'
+    # Optional local post-processing for newly imported audio. The model pack is
+    # downloaded only when the desktop user explicitly requests it.
+    speaker_labels: bool = False
     _base: Path = field(default_factory=Path.cwd,repr=False)
 
     @classmethod
     def load(cls,path):
         p=Path(path).resolve();v=json.loads(p.read_text(encoding='utf-8'))
+        # A short-lived desktop build stored this as a global preference. It is
+        # now selected for each imported meeting, so tolerate and discard it.
+        v.pop('speaker_count', None)
         if set(v)-{k for k in cls.__dataclass_fields__ if not k.startswith('_')}:raise ValueError('unknown configuration keys')
         c=cls(**v);c._base=p.parent
         if any(not isinstance(getattr(c,k),str) or not getattr(c,k).strip() for k in ('principal','data_dir','provider','model','api_key_env','asr_model')):raise ValueError('configuration string fields must be nonempty')
@@ -50,6 +56,7 @@ class Config:
         if type(c.general_answers) is not bool:raise ValueError('general_answers must be a JSON boolean')
         if type(c.research_retries) is not int or not 0<=c.research_retries<=5:raise ValueError('research_retries must be an integer from 0 to 5')
         if type(c.transcript_context) is not bool:raise ValueError('transcript_context must be a JSON boolean')
+        if type(c.speaker_labels) is not bool:raise ValueError('speaker_labels must be a JSON boolean')
         for price in (c.input_cost_per_million,c.output_cost_per_million):
             if price is not None and (type(price) not in (int,float) or not math.isfinite(price) or price<0):raise ValueError('cost rates must be nonnegative finite numbers or null')
         return c

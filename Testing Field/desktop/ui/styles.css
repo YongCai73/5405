@@ -93,7 +93,9 @@ body.resizing-panes, body.resizing-panes * { cursor: col-resize !important; user
 .meeting-heading h2, .meeting-heading span { font-size: 11px; font-weight: 690; }
 .meeting-heading h2 { text-transform: uppercase; letter-spacing: .085em; }
 .meeting-heading-controls { display: flex; align-items: center; gap: 5px; }
-.new-group-button { border: 0; border-radius: 5px; padding: 2px 4px; background: transparent; color: var(--accent-dark); font: inherit; font-size: 10px; font-weight: 680; }
+.meeting-group-toolbar { display: flex; align-items: center; min-height: 26px; padding: 0 8px 6px; }
+.new-group-button { display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 5px; padding: 3px 4px; background: transparent; color: var(--accent-dark); font: inherit; font-size: 10px; font-weight: 680; }
+.new-group-button span { font-size: 14px; font-weight: 500; line-height: 1; }
 .new-group-button:hover, .new-group-button:focus-visible { background: var(--wash); }
 #meeting-sort { width: auto; min-height: 0; padding: 1px 14px 1px 3px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -180,7 +182,9 @@ kbd { color: var(--muted); background: var(--surface); border: 1px solid var(--l
 .transcript-list { list-style: none; padding: 0; }
 .transcript-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 11px; padding: 14px 4px; border-bottom: 1px solid var(--line-subtle); scroll-margin: 12px; }
 .transcript-row:last-child { border-bottom: 0; }
+.transcript-meta { display: flex; align-items: flex-start; flex-direction: column; gap: 5px; min-width: 0; }
 .transcript-time { align-self: start; justify-self: start; margin-top: 2px; padding: 3px 5px; color: var(--accent-dark); background: var(--wash); border-radius: 5px; font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 610; }
+.transcript-speaker { max-width: 100%; overflow: hidden; color: var(--secondary); font-size: 10px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 .transcript-text { line-height: 1.52; overflow-wrap: anywhere; color: var(--body); font-size: 13px; white-space: pre-wrap; }
 .transcript-edit { align-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--secondary); border-radius: 5px; padding: 3px 7px; font-size: 11px; }
 .transcript-edit:hover:not(:disabled) { background: var(--wash); }
@@ -333,6 +337,7 @@ blockquote { margin: 10px 0 0; padding: 6px 0 6px 12px; border-left: 3px solid v
 .rate-button.selected { border-color: var(--accent); background: var(--wash-strong); color: var(--accent-dark); }
 .settings-heading { font-size: 13px; font-weight: 700; margin: 16px 0 6px; }
 .settings-heading:first-of-type { margin-top: 0; }
+.beta-label { display: inline-block; margin-left: 4px; padding: 1px 4px; border-radius: 4px; color: var(--accent-dark); background: var(--wash); font-size: 9px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; vertical-align: middle; }
 .preference-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .preference-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-size: 12px; line-height: 1.4; }
 .preference-list .empty { border-style: dashed; color: var(--muted); }

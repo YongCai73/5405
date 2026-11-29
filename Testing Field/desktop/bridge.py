@@ -448,6 +448,7 @@ class DesktopBridge:
             'suggest': self.suggest,
             'settings': self.settings,
             'saveModelSettings': self.save_model_settings,
+            'downloadSpeakerLabels': self.download_speaker_labels,
             'testModel': self.test_model,
             'deleteApiKey': self.delete_api_key,
             'usage': self.usage,
@@ -503,12 +504,13 @@ class DesktopBridge:
         with self.store.read() as db:
             self.store._check(self.principal, meeting)
             rows = db.execute(
-                "SELECT e.id, e.text, e.start_ms, e.end_ms FROM evidence e WHERE e.meeting=? AND e.kind='segment' "
+                "SELECT e.id, e.text, e.start_ms, e.end_ms, e.speaker FROM evidence e WHERE e.meeting=? AND e.kind='segment' "
                 "AND e.revision=(SELECT MAX(v.revision) FROM evidence v WHERE v.meeting=e.meeting "
                 "AND v.kind=e.kind AND v.logical=e.logical) ORDER BY e.start_ms, e.id",
                 (meeting,),
             )
-            return [{'id': row['id'], 'text': row['text'], 'startMs': row['start_ms'], 'endMs': row['end_ms']}
+            return [{'id': row['id'], 'text': row['text'], 'startMs': row['start_ms'], 'endMs': row['end_ms'],
+                     'speaker': row['speaker']}
                     for row in rows]
 
     def _offset(self, meeting):
@@ -830,6 +832,8 @@ class DesktopBridge:
         # Keys are kept per destination host, so another provider's key is never offered here.
         host = credentials.scope_for(config)
         saved = bool(host and credentials.stored_key(name, host))
+        from meeting_copilot.audio import speaker_label_status
+
         return {
             'provider': config.provider, 'providerLabel': PROVIDER_LABELS[config.provider],
             'model': '' if local else config.model, 'baseUrl': config.base_url or '',
@@ -841,6 +845,8 @@ class DesktopBridge:
             'toolRounds': config.tool_rounds, 'toolRoundsLimit': 2,
             'inputCostPerMillion': config.input_cost_per_million,
             'outputCostPerMillion': config.output_cost_per_million,
+            'speakerLabels': config.speaker_labels,
+            'speakerPack': speaker_label_status(self.root),
             # True once questions about a real meeting will reach the model.
             'ready': not local and config.send_evidence and (in_environment or saved),
         }
@@ -872,7 +878,15 @@ class DesktopBridge:
         capture = self._current_capture()
         if capture or self.questions.pending:
             raise DesktopError('Wait for the recording and any running answer to finish before changing the model.')
+        speaker_labels = payload.get('speakerLabels', self.config.speaker_labels)
+        if type(speaker_labels) is not bool:
+            raise DesktopError('Choose a valid speaker-label setting.')
+        if speaker_labels:
+            from meeting_copilot.audio import speaker_label_status
+            if not speaker_label_status(self.root)['installed']:
+                raise DesktopError('Download the local speaker-label pack in Settings before enabling speaker labels.')
         values = {name: getattr(self.config, name) for name in Config.__dataclass_fields__ if not name.startswith('_')}
+        values['speaker_labels'] = speaker_labels
         if preset['id'] == 'local':
             defaults = Config()
             values.update(provider='demo', model=defaults.model, base_url=None, send_evidence=False)
@@ -952,6 +966,17 @@ class DesktopBridge:
         self._warm_up()
         return self.settings({})
 
+    def download_speaker_labels(self, _payload):
+        from meeting_copilot.audio import SpeakerLabelError, download_speaker_label_pack
+
+        if self._current_capture():
+            raise DesktopError('Stop recording before downloading the local speaker-label pack.')
+        try:
+            download_speaker_label_pack(self.root)
+        except SpeakerLabelError as exc:
+            raise DesktopError(str(exc)) from None
+        return self.settings({})
+
     def test_model(self, _payload):
         """Send one short request that contains no meeting content, to check the key, model and address."""
         import dataclasses
@@ -1028,7 +1053,7 @@ class DesktopBridge:
             self.store.ingest(self.principal, meeting, {
                 'event_id': event_id, 'stream': 'desktop-correction-' + event_id, 'seq': 1,
                 'segment_id': row['logical'], 'revision': row['revision'] + 1,
-                'start_ms': row['start_ms'], 'end_ms': row['end_ms'], 'text': text, 'final': True,
+                'start_ms': row['start_ms'], 'end_ms': row['end_ms'], 'text': text, 'speaker': row['speaker'], 'final': True,
             })
         return self._detail(meeting)
 
@@ -1170,7 +1195,7 @@ class DesktopBridge:
         return {'path': str(destination)}
 
     def import_audio(self, payload):
-        from meeting_copilot.audio import LocalASR, sentence_segments
+        from meeting_copilot.audio import LocalASR, SpeakerLabelError, diarize_audio, sentence_segments, speaker_for_segment, word_fragments
 
         meeting = required_text(payload, 'meetingId', 80)
         if meeting == self.sample_id:
@@ -1184,14 +1209,32 @@ class DesktopBridge:
         asr = None
         try:
             asr = LocalASR(self.root, model=self.config.asr_model, allow_download=True)
-            segments = list(sentence_segments(asr.transcribe(path)))
+            raw_segments = asr.transcribe(path)
+            segments = list(sentence_segments(word_fragments(raw_segments)))
         except Exception as exc:
+            self.trace.emit('desktop_import_failed', reason='transcription')
             raise DesktopError('Could not transcribe this file. Check the audio format and the connection for the first model download.') from exc
         finally:
             if asr:
                 asr.close()
         if not segments:
             raise DesktopError('No speech was detected in this file.')
+        # Keep the established import path independent: a successful ordinary
+        # transcription must not fail merely because optional diarization needs
+        # additional CPU or memory for this particular recording.
+        speaker_warning = None
+        if self.config.speaker_labels:
+            expected_speakers = payload.get('speakerCount', 0)
+            if type(expected_speakers) is not int or not 0 <= expected_speakers <= 8:
+                raise DesktopError('Choose an expected speaker count from 0 to 8.')
+            try:
+                speaker_ranges = diarize_audio(path, self.root, expected_speakers=expected_speakers)
+            except SpeakerLabelError as exc:
+                self.trace.emit('desktop_import_failed', reason='speaker_labels')
+                speaker_ranges = ()
+                speaker_warning = f'Audio was transcribed, but speaker labels were unavailable: {exc}'
+        else:
+            speaker_ranges = ()
         stream = uuid.uuid4().hex
         with self.store.tx():
             for number, segment in enumerate(segments, 1):
@@ -1199,9 +1242,12 @@ class DesktopBridge:
                 self.store.ingest(self.principal, meeting, {
                     'event_id': event_id, 'segment_id': event_id, 'stream': stream, 'seq': number,
                     'revision': 1, 'start_ms': offset + segment.start_ms, 'end_ms': offset + segment.end_ms,
-                    'text': segment.text, 'final': True,
+                    'text': segment.text, 'speaker': speaker_for_segment(segment, speaker_ranges), 'final': True,
                 })
-        return self._detail(meeting)
+        detail = self._detail(meeting)
+        if speaker_warning:
+            detail['speakerLabelsWarning'] = speaker_warning
+        return detail
 
     def devices(self, _payload):
         from meeting_copilot.audio import microphones

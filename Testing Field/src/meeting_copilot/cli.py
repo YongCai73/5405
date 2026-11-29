@@ -165,12 +165,12 @@ def run(a):
             result['background_summary_last_error']=summaries.last_error
             output(result)
         elif a.command=='asr':
-            from .audio import LocalASR,read_terms
+            from .audio import LocalASR,read_terms,sentence_segments,word_fragments
             with store.lock:store._check(user,a.meeting,True)
             terms=read_terms(a.terms,a.terms_file)
             asr=LocalASR(root,c.asr_model,a.download_model,terms);stream=uuid.uuid4().hex
             try:
-                rows=asr.transcribe(a.audio)
+                rows=list(sentence_segments(word_fragments(asr.transcribe(a.audio))))
                 for i,s in enumerate(rows,1):store.ingest(user,a.meeting,{'event_id':stream+str(i),'stream':stream,'seq':i,'segment_id':stream+str(i),'revision':1,'start_ms':s.start_ms,'end_ms':s.end_ms,'text':s.text,'final':True})
                 output({'local_asr':True,'segments':len(rows),'model':c.asr_model,'glossary':getattr(asr,'prompt',None),'text':' '.join(s.text for s in rows)})
             finally:asr.close()

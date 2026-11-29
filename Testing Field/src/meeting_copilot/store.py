@@ -39,7 +39,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS meeting_groups(id TEXT PRIMARY KEY,owner TEXT,title TEXT,created_at REAL,updated_at REAL,UNIQUE(owner,title));
         CREATE TABLE IF NOT EXISTS acl(meeting TEXT REFERENCES meetings ON DELETE CASCADE,user TEXT,PRIMARY KEY(meeting,user));
         CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,meeting TEXT REFERENCES meetings ON DELETE CASCADE,root TEXT,owner TEXT,active INTEGER);
-        CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
+        CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,speaker TEXT,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
         CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5(text);
         CREATE TRIGGER IF NOT EXISTS ev_insert AFTER INSERT ON evidence BEGIN INSERT INTO evidence_fts(rowid,text) VALUES(new.id,new.text); END;
         CREATE TRIGGER IF NOT EXISTS ev_delete AFTER DELETE ON evidence BEGIN DELETE FROM evidence_fts WHERE rowid=old.id; END;
@@ -63,6 +63,9 @@ class Store:
             self.db.execute('ALTER TABLE meetings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
         if 'group_id' not in columns:
             self.db.execute('ALTER TABLE meetings ADD COLUMN group_id TEXT')
+        evidence_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(evidence)')}
+        if 'speaker' not in evidence_columns:
+            self.db.execute('ALTER TABLE evidence ADD COLUMN speaker TEXT')
         self.db.commit()
         # Additive v0.1 upgrade: preserve existing answers as prior turns. Old
         # snapshots have turn cutoff zero; only new snapshots may consume them.
@@ -218,7 +221,9 @@ class Store:
         if kind not in ('segment','supplement'): raise ValueError('invalid kind')
         if not isinstance(event['text'],str) or not 0<len(event['text'])<=16000: raise ValueError('invalid text length')
         if not isinstance(event['revision'],int) or event['revision']<1 or event['seq']<1 or event['start_ms']<0 or event['end_ms']<event['start_ms']: raise ValueError('invalid event numbers')
-        payload={k:event[k] for k in required};payload['final']=bool(event.get('final',False));payload['stream']=str(event.get('stream','replay'));payload['kind']=kind
+        speaker=event.get('speaker')
+        if speaker is not None and (not isinstance(speaker,str) or not 1<=len(speaker)<=80): raise ValueError('invalid speaker')
+        payload={k:event[k] for k in required};payload['final']=bool(event.get('final',False));payload['stream']=str(event.get('stream','replay'));payload['kind']=kind;payload['speaker']=speaker
         h=digest(json.dumps(payload,sort_keys=True))
         with self.tx() as db:
             self._check(user,meeting,True)
@@ -226,7 +231,7 @@ class Store:
             if old:
                 if old['hash']!=h: raise ValueError('event ID collision')
                 return old['evidence']
-            rid=db.execute('INSERT INTO evidence(meeting,kind,logical,revision,text,hash,start_ms,end_ms,final,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(meeting,kind,event['segment_id'],event['revision'],event['text'],digest(event['text']),event['start_ms'],event['end_ms'],int(payload['final']),time.time())).lastrowid
+            rid=db.execute('INSERT INTO evidence(meeting,kind,logical,revision,text,hash,start_ms,end_ms,final,speaker,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(meeting,kind,event['segment_id'],event['revision'],event['text'],digest(event['text']),event['start_ms'],event['end_ms'],int(payload['final']),speaker,time.time())).lastrowid
             db.execute('INSERT INTO events VALUES(?,?,?,?,?,?)',(meeting,event['event_id'],payload['stream'],event['seq'],h,rid))
             db.execute('UPDATE meetings SET updated_at=? WHERE id=?',(time.time(),meeting))
             return rid

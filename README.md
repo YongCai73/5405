@@ -5,7 +5,8 @@ transcribes a meeting on your own computer, keeps the transcript in a local
 store, and answers private questions with citations that point back to the
 exact transcript segments or approved project files.
 
-The application is called **Meeting Copilot**. Current version: **0.3.1**.
+The application is called **Meeting Copilot**. Current source version: **0.4.0**
+(unreleased; the downloadable portable package remains 0.3.0).
 
 ## Download
 

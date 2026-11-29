@@ -346,6 +346,8 @@ function renderControls() {
   byId("import-button").disabled = !meeting || meeting.mode === "sample" || busy || state.recordingId !== null;
   byId("import-button").title = meeting?.mode === "sample" ? "Create a meeting to import audio" : "";
   byId("import-button").lastChild.textContent = state.busy === "import" ? " Importing…" : " Import audio";
+  byId("cancel-import-button").hidden = state.busy !== "import";
+  byId("cancel-import-button").disabled = false;
   byId("export-button").disabled = !meeting || busy;
   const summaryRequest = state.summaryRequests.get(meeting?.id);
   const generate = byId("generate-summary");
@@ -443,6 +445,9 @@ function renderTranscript() {
     row.dataset.sourceId = id;
     row.classList.toggle("highlighted", id === state.highlighted);
     const timestamp = make("time", "transcript-time", duration(segment.startMs));
+    const meta = make("div", "transcript-meta");
+    meta.append(timestamp);
+    if (segment.speaker) meta.append(make("span", "transcript-speaker", String(segment.speaker)));
     const body = make("p", "transcript-text");
     appendMatched(String(segment.text), body);
     const edit = make("button", "transcript-edit", "Edit");
@@ -450,7 +455,7 @@ function renderTranscript() {
     edit.disabled = Boolean(state.meeting?.recording) || state.busy !== null;
     edit.setAttribute("aria-label", "Correct transcript at " + duration(segment.startMs));
     edit.addEventListener("click", () => openTranscriptEdit(segment));
-    row.append(timestamp, body, edit);
+    row.append(meta, body, edit);
     rows.append(row);
   }
   list.replaceChildren(rows);
@@ -1218,15 +1223,25 @@ byId("generate-summary").addEventListener("click", () => {
   const meeting = state.meeting;
   if (meeting?.segments.length) void requestSummary(meeting.id, !meeting.recording);
 });
+function importAudio(meetingId) {
+  void action("import", async () => {
+    const detail = await bridge("importAudio", { meetingId, speakerLabels: Boolean(state.settings?.speakerLabels) });
+    if (!detail || detail.cancelled) return;
+    useDetail(detail);
+    toast(detail.speakerLabelsWarning || "Audio import completed.");
+  });
+}
 byId("import-button").addEventListener("click", () => {
   const meetingId = state.meeting?.id;
   if (!meetingId) return;
-  void action("import", async () => {
-    const detail = await bridge("importAudio", { meetingId });
-    if (!detail || detail.cancelled) return;
-    useDetail(detail);
-    toast("Audio import completed.");
-  });
+  importAudio(meetingId);
+});
+byId("cancel-import-button").addEventListener("click", () => {
+  if (state.busy !== "import") return;
+  byId("cancel-import-button").disabled = true;
+  bridge("cancelImport").then((result) => {
+    if (result?.cancelled) toast("Import cancelled.");
+  }).catch((error) => toast(error.message, true));
 });
 byId("export-button").addEventListener("click", () => {
   const meetingId = state.meeting?.id;
@@ -1409,6 +1424,7 @@ byId("model-form").addEventListener("submit", (event) => {
     sendEvidence: byId("model-consent").checked,
     researchRetries: wholeNumber("research-retries", state.settings.researchRetriesLimit ?? 5),
     toolRounds: wholeNumber("tool-rounds", state.settings.toolRoundsLimit ?? 2),
+    speakerLabels: byId("speaker-labels").checked,
     key,
   };
   if (Object.hasOwn(state.settings || {}, "inputCostPerMillion")) {
@@ -1438,6 +1454,13 @@ byId("remove-key").addEventListener("click", () => {
   void settingsAction(async () => {
     applySettings(await bridge("deleteApiKey"));
     toast("Saved API key removed.");
+  });
+});
+byId("download-speaker-labels").addEventListener("click", () => {
+  void settingsAction(async () => {
+    byId("speaker-labels-status").textContent = "Downloading the local speaker-label pack…";
+    applySettings(await bridge("downloadSpeakerLabels"));
+    toast("Local speaker-label pack installed. Enable it and save when you want labels on imported audio.");
   });
 });
 byId("preference-form").addEventListener("submit", (event) => {
@@ -1599,6 +1622,18 @@ function renderSettings(settings) {
   byId("tool-rounds").value = String(settings.toolRounds ?? 1);
   byId("input-cost-per-million").value = settings.inputCostPerMillion ?? "";
   byId("output-cost-per-million").value = settings.outputCostPerMillion ?? "";
+  const speakerPack = settings.speakerPack || { installed: false, downloadBytes: 46_000_000 };
+  const speakerToggle = byId("speaker-labels");
+  const speakerDownload = byId("download-speaker-labels");
+  speakerToggle.checked = Boolean(settings.speakerLabels);
+  speakerToggle.disabled = !speakerPack.installed;
+  speakerDownload.disabled = state.busy !== null || speakerPack.installed;
+  speakerDownload.textContent = speakerPack.installed
+    ? "Local speaker-label pack installed"
+    : "Download local speaker-label pack (about " + Math.round((speakerPack.downloadBytes || 46_000_000) / 1_000_000) + " MB)";
+  byId("speaker-labels-status").textContent = speakerPack.installed
+    ? "Installed privately on this computer. Labels are anonymous (Speaker 1, Speaker 2) and run offline."
+    : "Download once without an account. The pack is only used if you turn this option on and then import audio.";
   let status = settings.keySaved
     ? "A key for " + settings.keyHost + " is saved in this computer's credential store. Paste a new one only to replace it."
     : (settings.keyHost ? "No key is saved for " + settings.keyHost + " yet. " : "")

@@ -411,7 +411,7 @@ test('a model is set up once in Settings: provider defaults, key cleared at once
   await flush();
   assert.deepEqual(plain(app.requests.find((request) => request.action === 'saveModelSettings').payload), {
     preset: 'deepseek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', sendEvidence: true,
-    researchRetries: 5, toolRounds: 2, key: 'sk-test-typed-in-the-dialog',
+    researchRetries: 5, toolRounds: 2, speakerLabels: false, key: 'sk-test-typed-in-the-dialog',
   });
   assert.match(app.nodes.get('settings-provider').textContent, /Ready\. Questions use deepseek-flash/);
   assert.match(app.nodes.get('settings-key-status').textContent, /A key for api\.deepseek\.com is saved/);
