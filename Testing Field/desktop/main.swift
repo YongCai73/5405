@@ -5,10 +5,10 @@ import UniformTypeIdentifiers
 import WebKit
 
 final class BackendProcess {
-    private let process = Process()
-    private let input = Pipe()
-    private let output = Pipe()
-    private let diagnostics = Pipe()
+    private var process: Process?
+    private var input: Pipe?
+    private var output: Pipe?
+    private var diagnostics: Pipe?
     private let readerQueue = DispatchQueue(label: "com.meetingcopilot.desktop.backend")
     private var buffered = Data()
     private var pending = Set<String>()
@@ -18,6 +18,7 @@ final class BackendProcess {
     var onExit: (() -> Void)?
 
     func start(backendRoot: URL) throws {
+        guard process?.isRunning != true else { return }
         let python = backendRoot.appendingPathComponent(".venv/bin/python")
         let script = backendRoot.appendingPathComponent("desktop/bridge.py")
         guard FileManager.default.isExecutableFile(atPath: python.path),
@@ -34,19 +35,23 @@ final class BackendProcess {
         if let config = environment["MEETING_COPILOT_DESKTOP_CONFIG"], config.hasPrefix("/") {
             arguments += ["--config", config]
         }
-        process.executableURL = python
-        process.arguments = arguments
-        process.currentDirectoryURL = backendRoot
+        let nextProcess = Process()
+        let nextInput = Pipe()
+        let nextOutput = Pipe()
+        let nextDiagnostics = Pipe()
+        nextProcess.executableURL = python
+        nextProcess.arguments = arguments
+        nextProcess.currentDirectoryURL = backendRoot
         environment["PYTHONPATH"] = backendRoot.appendingPathComponent("src").path
         environment.removeValue(forKey: "PYTHONHOME")
-        process.environment = environment
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = diagnostics
-        diagnostics.fileHandleForReading.readabilityHandler = { handle in
+        nextProcess.environment = environment
+        nextProcess.standardInput = nextInput
+        nextProcess.standardOutput = nextOutput
+        nextProcess.standardError = nextDiagnostics
+        nextDiagnostics.fileHandleForReading.readabilityHandler = { handle in
             if handle.availableData.isEmpty { handle.readabilityHandler = nil }
         }
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        nextOutput.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
@@ -54,10 +59,15 @@ final class BackendProcess {
             }
             self?.readerQueue.async { [weak self] in self?.receive(data) }
         }
-        process.terminationHandler = { [weak self] _ in
+        nextProcess.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async { self?.didExit() }
         }
-        try process.run()
+        process = nextProcess
+        input = nextInput
+        output = nextOutput
+        diagnostics = nextDiagnostics
+        closing = false
+        try nextProcess.run()
         ready = true
     }
 
@@ -71,7 +81,7 @@ final class BackendProcess {
             var bytes = try JSONSerialization.data(withJSONObject: request)
             bytes.append(10)
             pending.insert(id)
-            try input.fileHandleForWriting.write(contentsOf: bytes)
+            try input?.fileHandleForWriting.write(contentsOf: bytes)
         } catch {
             pending.remove(id)
             fail(id: id, message: "Could not send the request to the meeting backend.")
@@ -79,15 +89,26 @@ final class BackendProcess {
     }
 
     func close() -> Bool {
-        guard ready, process.isRunning else { return false }
+        guard ready, process?.isRunning == true else { return false }
         if !closing {
             closing = true
-            try? input.fileHandleForWriting.close()
+            try? input?.fileHandleForWriting.close()
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-                guard let self, self.process.isRunning else { return }
-                self.process.terminate()
+                guard let self, self.process?.isRunning == true else { return }
+                self.process?.terminate()
             }
         }
+        return true
+    }
+
+    func cancelPending(id: String) {
+        pending.remove(id)
+    }
+
+    func abort() -> Bool {
+        guard ready, process?.isRunning == true else { return false }
+        closing = true
+        process?.terminate()
         return true
     }
 
@@ -109,6 +130,10 @@ final class BackendProcess {
         ready = false
         for id in pending { fail(id: id, message: "The meeting backend stopped. Reopen the app to retry.") }
         pending.removeAll()
+        process = nil
+        input = nil
+        output = nil
+        diagnostics = nil
         onExit?()
     }
 
@@ -122,13 +147,16 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
     private var window: NSWindow!
     private var web: WKWebView!
     private var indexURL: URL!
+    private var backendRoot: URL?
     private var waitingForBackend = false
+    private var restartAfterCancelledImport = false
     private let transferQueue = DispatchQueue(label: "com.meetingcopilot.desktop.transfer")
     private var transfers: [String: FileTransfer] = [:]
+    private var activeImportId: String?
     private let actions = Set([
-        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "deleteMeeting", "createGroup", "renameGroup", "deleteGroup", "assignMeetingGroup", "ask", "summary", "export", "importAudio",
+        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "deleteMeeting", "createGroup", "renameGroup", "deleteGroup", "assignMeetingGroup", "ask", "summary", "export", "importAudio", "cancelImport",
         "devices", "startRecording", "stopRecording", "beginQuestion", "resumeQuestion", "questionHistory", "correctTranscript",
-        "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "testModel", "deleteApiKey", "usage",
+        "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "downloadSpeakerLabels", "testModel", "deleteApiKey", "usage",
     ])
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -157,11 +185,22 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
 
         backend.onReply = { [weak self] reply in self?.reply(reply) }
         backend.onExit = { [weak self] in
-            guard self?.waitingForBackend == true else { return }
+            guard let self else { return }
+            if self.restartAfterCancelledImport, let root = self.backendRoot {
+                self.restartAfterCancelledImport = false
+                do {
+                    try self.backend.start(backendRoot: root)
+                } catch {
+                    self.showLaunchError("The local backend could not restart after cancelling the import. Reopen the app to retry.")
+                }
+                return
+            }
+            guard self.waitingForBackend else { return }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         do {
-            try backend.start(backendRoot: URL(fileURLWithPath: location.trimmingCharacters(in: .newlines), isDirectory: true))
+            backendRoot = URL(fileURLWithPath: location.trimmingCharacters(in: .newlines), isDirectory: true)
+            try backend.start(backendRoot: backendRoot!)
         } catch {
             showLaunchError("The local Python backend could not start. Check the project's virtual environment and rebuild the app.")
             return
@@ -195,6 +234,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
               let payload = request["payload"] as? [String: Any] else { return }
 
         switch action {
+        case "cancelImport":
+            cancelImport(cancelRequestId: id)
         case "startRecording":
             if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
                 backend.send(id: id, action: action, payload: payload)
@@ -216,7 +257,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
             picker.allowedContentTypes = [.audio, .movie]
             picker.allowsMultipleSelection = false
             picker.beginSheetModal(for: window) { [weak self] response in
-                self?.sendPickedFile(picker.url, response: response, id: id, action: action, payload: payload)
+                self?.handleImportedFileSelection(picker.url, response: response, id: id, payload: payload)
             }
         case "export":
             let picker = NSSavePanel()
@@ -224,15 +265,48 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
             picker.allowedContentTypes = [.json]
             picker.nameFieldStringValue = "meeting-export.json"
             picker.beginSheetModal(for: window) { [weak self] response in
-                self?.sendPickedFile(picker.url, response: response, id: id, action: action, payload: payload)
+                self?.sendPickedFile(picker.url, response: response, id: id, action: action, payload: payload, speakerCount: nil)
             }
         default:
             backend.send(id: id, action: action, payload: payload)
         }
     }
 
+    private func handleImportedFileSelection(_ url: URL?, response: NSApplication.ModalResponse,
+                                             id: String, payload: [String: Any]) {
+        guard response == .OK, let url else {
+            reply(["id": id, "ok": true, "result": ["cancelled": true]])
+            return
+        }
+        guard payload["speakerLabels"] as? Bool == true else {
+            sendPickedFile(url, response: response, id: id, action: "importAudio", payload: payload, speakerCount: nil)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "How many people are in this meeting?"
+        alert.informativeText = "Speaker labels are Beta. Choosing the known participant count gives local clustering a better starting point."
+        alert.alertStyle = .informational
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 28), pullsDown: false)
+        for count in 1...8 {
+            picker.addItem(withTitle: "\(count) \(count == 1 ? "person" : "people")")
+        }
+        picker.selectItem(at: 1)
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel import")
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard result == .alertFirstButtonReturn else {
+                self?.reply(["id": id, "ok": true, "result": ["cancelled": true]])
+                return
+            }
+            self?.sendPickedFile(url, response: response, id: id, action: "importAudio", payload: payload,
+                                 speakerCount: picker.indexOfSelectedItem + 1)
+        }
+    }
+
     private func sendPickedFile(_ url: URL?, response: NSApplication.ModalResponse, id: String,
-                                action: String, payload: [String: Any]) {
+                                action: String, payload: [String: Any], speakerCount: Int?) {
         guard response == .OK, let url else {
             reply(["id": id, "ok": true, "result": ["cancelled": true]])
             return
@@ -254,7 +328,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.transfers[id] = transfer
-                    self.backend.send(id: id, action: action, payload: ["meetingId": meeting, "path": temporary.path])
+                    var backendPayload: [String: Any] = ["meetingId": meeting, "path": temporary.path]
+                    if let speakerCount { backendPayload["speakerCount"] = speakerCount }
+                    if action == "importAudio" { self.activeImportId = id }
+                    self.backend.send(id: id, action: action, payload: backendPayload)
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
@@ -264,12 +341,30 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
         }
     }
 
+    private func cancelImport(cancelRequestId: String) {
+        guard let importId = activeImportId else {
+            reply(["id": cancelRequestId, "ok": true, "result": ["cancelled": false]])
+            return
+        }
+        activeImportId = nil
+        backend.cancelPending(id: importId)
+        if let transfer = transfers.removeValue(forKey: importId) {
+            transferQueue.async {
+                try? FileManager.default.removeItem(at: transfer.temporary.deletingLastPathComponent())
+            }
+        }
+        restartAfterCancelledImport = backend.abort()
+        deliver(["id": importId, "ok": true, "result": ["cancelled": true]])
+        reply(["id": cancelRequestId, "ok": true, "result": ["cancelled": true]])
+    }
+
     private struct FileTransfer {
         let temporary: URL
         let destination: URL?
     }
 
     private func reply(_ message: [String: Any]) {
+        if message["id"] as? String == activeImportId { activeImportId = nil }
         guard let id = message["id"] as? String, let transfer = transfers.removeValue(forKey: id) else {
             deliver(message)
             return
