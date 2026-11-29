@@ -26,6 +26,9 @@
   --shadow: #60171714;
   --shadow-raised: #60171735;
   --backdrop: #3d171755;
+  --sidebar-width: 220px;
+  --assistant-width: 330px;
+  --resizer-width: 8px;
 }
 
 * { box-sizing: border-box; }
@@ -46,7 +49,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .workspace {
   height: 100vh;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 330px;
+  grid-template-columns: var(--sidebar-width) var(--resizer-width) minmax(0, 1fr) var(--resizer-width) var(--assistant-width);
 }
 
 .sidebar, .assistant, .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -56,6 +59,11 @@ button { -webkit-tap-highlight-color: transparent; }
   border-right: 1px solid var(--line);
   padding: 25px 15px 17px;
 }
+.pane-resizer { position: relative; z-index: 2; cursor: col-resize; touch-action: none; outline: none; }
+.pane-resizer::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); transition: width .12s, background .12s; }
+.pane-resizer:hover::before, .pane-resizer:focus-visible::before, .pane-resizer.dragging::before { width: 3px; background: var(--accent); }
+.pane-resizer:focus-visible { outline: 0; }
+body.resizing-panes, body.resizing-panes * { cursor: col-resize !important; user-select: none; }
 
 .brand { display: flex; align-items: center; gap: 10px; margin: 0 6px 28px; font-size: 15px; font-weight: 720; letter-spacing: -.3px; white-space: nowrap; }
 .brand-icon {
@@ -289,7 +297,7 @@ blockquote { margin: 10px 0 0; padding: 6px 0 6px 12px; border-left: 3px solid v
 .toast.error { background: var(--accent-dark); }
 
 @media (max-width: 1100px) {
-  .workspace { grid-template-columns: 185px minmax(0, 1fr) 292px; }
+  :root { --sidebar-width: 185px; --assistant-width: 292px; }
   .sidebar { padding-left: 10px; padding-right: 10px; }
   .meeting-header, .transcript-tools, .summary-tools, .tabs, .content-scroll { padding-left: 23px; padding-right: 23px; }
   .assistant-scroll { padding-left: 14px; padding-right: 14px; }

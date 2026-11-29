@@ -57,6 +57,13 @@ const state = {
   settings: null,
 };
 
+const PANE_STORAGE_KEY = "meeting-copilot.pane-widths.v1";
+const PANE_MIN_SIDEBAR = 160;
+const PANE_MIN_ASSISTANT = 250;
+const PANE_MIN_MAIN = 360;
+const PANE_GUTTERS = 16;
+let paneDrag = null;
+
 // Used until the backend's skill list arrives, and if an older backend has none.
 const fallbackSkills = [
   { name: "auto", label: "Auto" },
@@ -102,6 +109,91 @@ function make(tag, className, value) {
   if (className) el.className = className;
   if (value !== undefined) el.textContent = value;
   return el;
+}
+
+function defaultPaneWidths() {
+  return window.innerWidth <= 1100 ? { sidebar: 185, assistant: 292 } : { sidebar: 220, assistant: 330 };
+}
+
+function storedPaneWidths() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PANE_STORAGE_KEY));
+    return Number.isFinite(parsed?.sidebar) && Number.isFinite(parsed?.assistant) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePaneWidths(widths) {
+  try { window.localStorage.setItem(PANE_STORAGE_KEY, JSON.stringify(widths)); } catch { /* Local layout remains usable. */ }
+}
+
+function applyPaneWidths(widths, save = false) {
+  const workspace = byId("workspace");
+  if (!workspace?.style || !workspace.getBoundingClientRect) return;
+  const width = workspace.getBoundingClientRect().width;
+  let sidebar = Number(widths.sidebar);
+  let assistant = Number(widths.assistant);
+  if (!Number.isFinite(sidebar) || !Number.isFinite(assistant)) ({ sidebar, assistant } = defaultPaneWidths());
+  sidebar = Math.max(PANE_MIN_SIDEBAR, Math.min(sidebar, Math.max(PANE_MIN_SIDEBAR, width - assistant - PANE_MIN_MAIN - PANE_GUTTERS)));
+  assistant = Math.max(PANE_MIN_ASSISTANT, Math.min(assistant, Math.max(PANE_MIN_ASSISTANT, width - sidebar - PANE_MIN_MAIN - PANE_GUTTERS)));
+  const next = { sidebar: Math.round(sidebar), assistant: Math.round(assistant) };
+  workspace.style.setProperty("--sidebar-width", next.sidebar + "px");
+  workspace.style.setProperty("--assistant-width", next.assistant + "px");
+  byId("sidebar-resizer").setAttribute("aria-valuenow", String(next.sidebar));
+  byId("assistant-resizer").setAttribute("aria-valuenow", String(next.assistant));
+  if (save) savePaneWidths(next);
+  return next;
+}
+
+function resizeFromPointer(event) {
+  if (!paneDrag) return;
+  const workspace = byId("workspace");
+  const bounds = workspace.getBoundingClientRect();
+  const current = paneDrag.widths;
+  const widths = paneDrag.kind === "sidebar"
+    ? { ...current, sidebar: event.clientX - bounds.left }
+    : { ...current, assistant: bounds.right - event.clientX };
+  paneDrag.widths = applyPaneWidths(widths) || current;
+}
+
+function finishPaneResize() {
+  if (!paneDrag) return;
+  savePaneWidths(paneDrag.widths);
+  paneDrag.handle.classList.remove("dragging");
+  document.body.classList.remove("resizing-panes");
+  paneDrag = null;
+}
+
+function initialisePaneResizers() {
+  const workspace = byId("workspace");
+  if (!workspace?.style || !window.addEventListener) return;
+  const initial = applyPaneWidths(storedPaneWidths() || defaultPaneWidths());
+  for (const [id, kind] of [["sidebar-resizer", "sidebar"], ["assistant-resizer", "assistant"]]) {
+    const handle = byId(id);
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      paneDrag = { kind, handle, widths: initial || defaultPaneWidths() };
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing-panes");
+      handle.setPointerCapture?.(event.pointerId);
+      event.preventDefault();
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      const current = storedPaneWidths() || defaultPaneWidths();
+      const step = event.shiftKey ? 40 : 12;
+      const next = kind === "sidebar"
+        ? { ...current, sidebar: current.sidebar + direction * step }
+        : { ...current, assistant: current.assistant - direction * step };
+      applyPaneWidths(next, true);
+    });
+  }
+  document.addEventListener("pointermove", resizeFromPointer);
+  document.addEventListener("pointerup", finishPaneResize);
+  window.addEventListener("resize", () => { applyPaneWidths(storedPaneWidths() || defaultPaneWidths()); });
 }
 
 function duration(milliseconds) {
@@ -1500,6 +1592,7 @@ async function boot() {
     toast(error.message, true);
   }
 }
+initialisePaneResizers();
 void boot();
 window.setInterval(() => { void refreshRecording(); }, 1500);
 window.setInterval(() => {

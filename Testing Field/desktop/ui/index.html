@@ -9,7 +9,7 @@
   <script defer src="app.js"></script>
 </head>
 <body>
-  <div class="workspace">
+  <div class="workspace" id="workspace">
     <aside class="sidebar" aria-label="Meetings">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
@@ -27,6 +27,8 @@
         <div class="local-state"><span></span> Local workspace</div>
       </div>
     </aside>
+
+    <div class="pane-resizer" id="sidebar-resizer" role="separator" aria-label="Resize meetings panel" aria-orientation="vertical" tabindex="0"></div>
 
     <main class="main" aria-labelledby="meeting-title">
       <header class="meeting-header">
@@ -78,6 +80,8 @@
         </div>
       </section>
     </main>
+
+    <div class="pane-resizer" id="assistant-resizer" role="separator" aria-label="Resize AI panel" aria-orientation="vertical" tabindex="0"></div>
 
     <aside class="assistant" aria-labelledby="assistant-title">
       <header class="assistant-header">
