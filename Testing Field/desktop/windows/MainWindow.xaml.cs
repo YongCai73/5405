@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Media.Imaging;
 
 namespace MeetingCopilot.Windows;
 
@@ -23,10 +24,24 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        LoadDraftIcon();
         Loaded += StartAsync;
         Closing += CloseAsync;
         backend.Reply += reply => Dispatcher.InvokeAsync(() => ReplyAsync(reply));
         backend.Stopped += () => Dispatcher.InvokeAsync(BackendStopped);
+    }
+
+    private void LoadDraftIcon()
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "MeetingCopilot-draft.ico");
+            if (File.Exists(path)) Icon = BitmapFrame.Create(new Uri(path), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        }
+        catch (Exception)
+        {
+            // A missing draft asset must never stop the meeting workspace from opening.
+        }
     }
 
     private async void StartAsync(object sender, RoutedEventArgs args)

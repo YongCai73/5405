@@ -18,6 +18,8 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
-    <Resource Include="Assets\MeetingCopilot-draft.png" />
+    <Content Include="Assets\MeetingCopilot-draft.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 </Project>
