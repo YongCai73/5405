@@ -84,10 +84,14 @@ button { -webkit-tap-highlight-color: transparent; }
 .meeting-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; color: var(--muted); margin: 0 1px 9px; }
 .meeting-heading h2, .meeting-heading span { font-size: 11px; font-weight: 690; }
 .meeting-heading h2 { text-transform: uppercase; letter-spacing: .085em; }
+.meeting-heading-controls { display: flex; align-items: center; gap: 5px; }
+#meeting-sort { width: auto; min-height: 0; padding: 1px 14px 1px 3px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .meeting-list { flex: 1; min-height: 0; overflow: auto; padding: 1px 1px 6px; }
 .meeting-list button:focus-visible { outline-offset: -2px; }
+.meeting-row { display: flex; align-items: stretch; gap: 2px; margin-bottom: 4px; }
 .meeting-item {
-  width: 100%; margin-bottom: 4px; min-height: 52px; padding: 8px 7px;
+  flex: 1; min-width: 0; min-height: 52px; padding: 8px 7px;
   display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid transparent;
   border-radius: 9px; background: transparent;
 }
@@ -102,6 +106,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .meeting-item-info { min-width: 0; }
 .meeting-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.4; font-weight: 680; }
 .meeting-item-type { margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.25; }
+.meeting-more { width: 27px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 16px; }
+.meeting-more:hover, .meeting-more:focus-visible { background: var(--wash); color: var(--accent-dark); }
 .sidebar-footer { margin: 8px 3px 0; border-top: 1px solid var(--line); padding-top: 8px; }
 .sample-button { border: 0; padding: 9px 4px; width: 100%; display: flex; align-items: center; gap: 8px; background: transparent; text-align: left; color: var(--secondary); font-size: 12px; border-radius: 7px; }
 .sample-button:hover { background: var(--wash); color: var(--accent-dark); }
@@ -266,6 +272,13 @@ dialog .record-option { display: flex; align-items: center; gap: 6px; font-weigh
 .record-option input { margin: 0; accent-color: var(--accent); }
 .record-option-hint { margin: 0 0 16px 20px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 16px; }
+.button-danger { border-color: #d95d5d; color: #ad3434; }
+.button-danger:hover { background: #fff0f0; }
+.meeting-menu-actions { display: grid; gap: 7px; }
+.meeting-menu-actions .button { justify-content: flex-start; }
+.trash-list { display: grid; gap: 7px; max-height: 40vh; overflow: auto; margin-top: 12px; }
+.trash-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.trash-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .dialog-hint, .source-label { font-size: 12px; color: var(--muted); line-height: 1.45; }
 blockquote { margin: 10px 0 0; padding: 6px 0 6px 12px; border-left: 3px solid var(--border-strong); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; }
 .toast {

@@ -32,8 +32,11 @@ function bridge(action, payload = {}) {
 
 const state = {
   meetings: [],
+  trashedMeetings: [],
   meeting: null,
   selectedId: null,
+  meetingSort: "recent",
+  managedMeetingId: null,
   loading: true,
   busy: null,
   selection: 0,
@@ -140,6 +143,7 @@ function updateRecording(detail) {
 
 function applyCollection(result) {
   state.meetings = result.meetings || [];
+  state.trashedMeetings = result.trashedMeetings || [];
   state.meeting = result.meeting || null;
   state.selectedId = state.meeting?.id || null;
   state.loading = false;
@@ -171,7 +175,12 @@ function renderMeetings() {
   const scroll = list.scrollTop;
   const focused = document.activeElement?.dataset?.meetingId;
   const fragment = document.createDocumentFragment();
-  for (const meeting of state.meetings) {
+  const meetings = [...state.meetings].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    return state.meetingSort === "title" ? titleFor(a).localeCompare(titleFor(b), undefined, { sensitivity: "base" }) : 0;
+  });
+  for (const meeting of meetings) {
+    const row = make("div", "meeting-row");
     const item = make("button", "meeting-item");
     item.type = "button";
     item.dataset.meetingId = meeting.id;
@@ -184,16 +193,27 @@ function renderMeetings() {
     const status = state.recordingId === meeting.id
       ? (state.recordingStatuses.get(meeting.id)?.stalled ? "Waiting for audio" : "Recording")
       : (meeting.mode === "sample" ? "Sample meeting" : "Local meeting");
-    info.append(make("span", "meeting-item-name", titleFor(meeting)), make("span", "meeting-item-type", status));
+    const secondary = meeting.pinned ? "Pinned · " + status : status;
+    info.append(make("span", "meeting-item-name", titleFor(meeting)), make("span", "meeting-item-type", secondary));
     item.append(icon, info);
-    fragment.append(item);
+    row.append(item);
+    if (meeting.mode !== "sample") {
+      const manage = make("button", "meeting-more", "⋯");
+      manage.type = "button";
+      manage.dataset.meetingManage = meeting.id;
+      manage.setAttribute("aria-label", "Manage " + titleFor(meeting));
+      manage.title = "Manage meeting";
+      row.append(manage);
+    }
+    fragment.append(row);
   }
   list.replaceChildren(fragment);
   list.scrollTop = scroll;
   if (focused) {
-    Array.from(list.children).find((item) => item.dataset.meetingId === focused)?.focus({ preventScroll: true });
+    Array.from(list.querySelectorAll("button[data-meeting-id]")).find((item) => item.dataset.meetingId === focused)?.focus({ preventScroll: true });
   }
   byId("meeting-count").textContent = state.meetings.length || "";
+  byId("meeting-sort").value = state.meetingSort;
 }
 
 function renderControls() {
@@ -814,9 +834,102 @@ function useDetail(detail) {
   renderMeetings();
 }
 
+function managedMeeting() {
+  return state.meetings.find((meeting) => meeting.id === state.managedMeetingId) || null;
+}
+
+function openMeetingMenu(meetingId) {
+  const meeting = state.meetings.find((item) => item.id === meetingId);
+  if (!meeting || meeting.mode === "sample") return;
+  state.managedMeetingId = meeting.id;
+  byId("meeting-menu-name").textContent = titleFor(meeting);
+  byId("pin-meeting").textContent = meeting.pinned ? "Unpin" : "Pin";
+  byId("meeting-menu-dialog").showModal();
+}
+
+function renderTrash() {
+  const list = byId("trash-list");
+  if (!state.trashedMeetings.length) {
+    list.replaceChildren(make("p", "dialog-hint", "Trash is empty."));
+    return;
+  }
+  list.replaceChildren(...state.trashedMeetings.map((meeting) => {
+    const row = make("div", "trash-row");
+    row.append(make("strong", "", titleFor(meeting)));
+    const restore = make("button", "button button-outline", "Restore");
+    restore.type = "button";
+    restore.dataset.restoreMeeting = meeting.id;
+    row.append(restore);
+    return row;
+  }));
+}
+
 byId("meeting-list").addEventListener("click", (event) => {
+  const manage = event.target.closest("button[data-meeting-manage]");
+  if (manage && !state.busy) {
+    openMeetingMenu(manage.dataset.meetingManage);
+    return;
+  }
   const item = event.target.closest("button[data-meeting-id]");
   if (item && !state.busy) void selectMeeting(item.dataset.meetingId);
+});
+byId("meeting-sort").addEventListener("change", (event) => {
+  state.meetingSort = event.target.value === "title" ? "title" : "recent";
+  renderMeetings();
+});
+byId("open-trash").addEventListener("click", () => {
+  renderTrash();
+  byId("trash-dialog").showModal();
+});
+byId("rename-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  byId("rename-meeting-input").value = titleFor(meeting);
+  byId("rename-meeting-dialog").showModal();
+});
+byId("rename-meeting-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const meeting = managedMeeting();
+  const title = byId("rename-meeting-input").value.trim();
+  if (!meeting || !title) return;
+  byId("rename-meeting-dialog").close();
+  void action("rename", async () => {
+    applyCollection(await bridge("renameMeeting", { meetingId: meeting.id, title }));
+    toast("Meeting renamed.");
+  });
+});
+byId("pin-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  void action("pin", async () => {
+    applyCollection(await bridge("pinMeeting", { meetingId: meeting.id, pinned: !meeting.pinned }));
+    toast(meeting.pinned ? "Meeting unpinned." : "Meeting pinned.");
+  });
+});
+byId("trash-meeting").addEventListener("click", () => {
+  if (!managedMeeting()) return;
+  byId("meeting-menu-dialog").close();
+  byId("trash-meeting-dialog").showModal();
+});
+byId("confirm-trash-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("trash-meeting-dialog").close();
+  void action("trash", async () => {
+    applyCollection(await bridge("trashMeeting", { meetingId: meeting.id }));
+    toast("Meeting moved to Trash.");
+  });
+});
+byId("trash-list").addEventListener("click", (event) => {
+  const restore = event.target.closest("button[data-restore-meeting]");
+  if (!restore) return;
+  void action("restore", async () => {
+    applyCollection(await bridge("restoreMeeting", { meetingId: restore.dataset.restoreMeeting }));
+    renderTrash();
+    toast("Meeting restored.");
+  });
 });
 byId("load-sample").addEventListener("click", () => {
   void action("demo", async () => { applyCollection(await bridge("demo")); });

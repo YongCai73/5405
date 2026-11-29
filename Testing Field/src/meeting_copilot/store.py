@@ -35,7 +35,7 @@ class Store:
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
         PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT);
+        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT,pinned INTEGER NOT NULL DEFAULT 0,trashed_at REAL,updated_at REAL NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS acl(meeting TEXT REFERENCES meetings ON DELETE CASCADE,user TEXT,PRIMARY KEY(meeting,user));
         CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,meeting TEXT REFERENCES meetings ON DELETE CASCADE,root TEXT,owner TEXT,active INTEGER);
         CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
@@ -53,6 +53,13 @@ class Store:
         CREATE TABLE IF NOT EXISTS checkpoints(snapshot TEXT REFERENCES snapshots ON DELETE CASCADE,user TEXT,conversation TEXT,state TEXT,PRIMARY KEY(snapshot,user,conversation));
         CREATE TABLE IF NOT EXISTS summaries(snapshot TEXT REFERENCES snapshots ON DELETE CASCADE,meeting TEXT REFERENCES meetings ON DELETE CASCADE,refs TEXT,text TEXT,PRIMARY KEY(snapshot,meeting));
         ''')
+        columns = {row['name'] for row in self.db.execute('PRAGMA table_info(meetings)')}
+        if 'pinned' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
+        if 'trashed_at' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN trashed_at REAL')
+        if 'updated_at' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
         self.db.commit()
         # Additive v0.1 upgrade: preserve existing answers as prior turns. Old
         # snapshots have turn cutoff zero; only new snapshots may consume them.
@@ -118,8 +125,32 @@ class Store:
     def create(self,user,meeting,title):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',meeting): raise ValueError('invalid meeting ID')
         with self.tx() as db:
-            db.execute('INSERT INTO meetings VALUES(?,?,?)',(meeting,title[:200],user))
+            db.execute('INSERT INTO meetings(id,title,owner,pinned,trashed_at,updated_at) VALUES(?,?,?,?,?,?)',
+                       (meeting,title[:200],user,0,None,time.time()))
             db.execute('INSERT INTO acl VALUES(?,?)',(meeting,user))
+
+    def rename(self,user,meeting,title):
+        title=' '.join(str(title).split())
+        if not title or len(title)>200: raise ValueError('invalid meeting title')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET title=?,updated_at=? WHERE id=?',(title,time.time(),meeting))
+
+    def pin(self,user,meeting,pinned):
+        if type(pinned) is not bool: raise ValueError('pinned must be a boolean')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET pinned=?,updated_at=? WHERE id=?',(int(pinned),time.time(),meeting))
+
+    def trash(self,user,meeting):
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET trashed_at=?,pinned=0,updated_at=? WHERE id=?',(time.time(),time.time(),meeting))
+
+    def restore(self,user,meeting):
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET trashed_at=NULL,updated_at=? WHERE id=?',(time.time(),meeting))
 
     def grant(self,user,meeting,other,allow=True):
         with self.tx() as db:
@@ -128,9 +159,12 @@ class Store:
             if allow: db.execute('INSERT OR IGNORE INTO acl VALUES(?,?)',(meeting,other))
             else: db.execute('DELETE FROM acl WHERE meeting=? AND user=?',(meeting,other))
 
-    def list_meetings(self,user):
+    def list_meetings(self,user,*,trashed=False):
         with self.read():
-            return [dict(r) for r in self.db.execute('SELECT m.* FROM meetings m JOIN acl a ON m.id=a.meeting WHERE a.user=? ORDER BY m.id LIMIT 50',(user,))]
+            return [dict(r) for r in self.db.execute(
+                'SELECT m.* FROM meetings m JOIN acl a ON m.id=a.meeting WHERE a.user=? '
+                'AND (m.trashed_at IS NOT NULL)=? ORDER BY m.pinned DESC,m.updated_at DESC,m.rowid DESC LIMIT 50',
+                (user,int(trashed)))]
 
     def metadata(self,user,meeting):
         with self.read(): return self._check(user,meeting)
@@ -152,6 +186,7 @@ class Store:
                 return old['evidence']
             rid=db.execute('INSERT INTO evidence(meeting,kind,logical,revision,text,hash,start_ms,end_ms,final,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(meeting,kind,event['segment_id'],event['revision'],event['text'],digest(event['text']),event['start_ms'],event['end_ms'],int(payload['final']),time.time())).lastrowid
             db.execute('INSERT INTO events VALUES(?,?,?,?,?,?)',(meeting,event['event_id'],payload['stream'],event['seq'],h,rid))
+            db.execute('UPDATE meetings SET updated_at=? WHERE id=?',(time.time(),meeting))
             return rid
 
     def gaps(self,user,meeting):

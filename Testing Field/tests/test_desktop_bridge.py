@@ -49,6 +49,31 @@ def test_desktop_meetings_citations_and_private_export(tmp_path):
     assert replies[-1]['result']['meeting']['title'] == 'Next meeting'
 
 
+def test_desktop_meeting_management_keeps_trash_reversible(tmp_path):
+    data = tmp_path / 'Meeting Copilot'
+    created = run_bridge(data, [
+        ('create', {'title': 'First review'}),
+        ('create', {'title': 'Second review'}),
+    ])
+    first = created[0]['result']['meeting']['id']
+    replies = run_bridge(data, [
+        ('renameMeeting', {'meetingId': first, 'title': 'Architecture review'}),
+        ('pinMeeting', {'meetingId': first, 'pinned': True}),
+        ('trashMeeting', {'meetingId': first}),
+        ('restoreMeeting', {'meetingId': first}),
+    ])
+    assert all(reply['ok'] for reply in replies)
+    pinned = replies[1]['result']['meetings'][0]
+    assert pinned['id'] == first and pinned['pinned'] is True
+    trashed = replies[2]['result']
+    assert [row['id'] for row in trashed['trashedMeetings']] == [first]
+    assert all(row['id'] != first for row in trashed['meetings'])
+    restored = replies[3]['result']
+    assert restored['meeting']['id'] == first
+    assert restored['meeting']['title'] == 'Architecture review'
+    assert restored['trashedMeetings'] == []
+
+
 def test_desktop_transcript_correction_appends_a_revision_and_rejects_stale_rows(tmp_path):
     workspace = tmp_path / 'Meeting Copilot'
     data = workspace / 'data'

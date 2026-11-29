@@ -126,7 +126,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
     private let transferQueue = DispatchQueue(label: "com.meetingcopilot.desktop.transfer")
     private var transfers: [String: FileTransfer] = [:]
     private let actions = Set([
-        "bootstrap", "meeting", "demo", "create", "ask", "summary", "export", "importAudio",
+        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "ask", "summary", "export", "importAudio",
         "devices", "startRecording", "stopRecording", "beginQuestion", "resumeQuestion", "questionHistory", "correctTranscript",
         "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "testModel", "deleteApiKey", "usage",
     ])

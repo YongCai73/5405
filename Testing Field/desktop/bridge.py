@@ -422,6 +422,10 @@ class DesktopBridge:
             'demo': self.demo,
             'create': self.create,
             'meeting': self.meeting,
+            'renameMeeting': self.rename_meeting,
+            'pinMeeting': self.pin_meeting,
+            'trashMeeting': self.trash_meeting,
+            'restoreMeeting': self.restore_meeting,
             'ask': self.ask,
             'beginQuestion': self.begin_question,
             'resumeQuestion': self.resume_question,
@@ -450,19 +454,15 @@ class DesktopBridge:
         except QueueFull:
             raise DesktopError('The question queue is full. Wait for an answer before trying again.') from None
 
-    def _meetings(self):
-        with self.store.read() as db:
-            rows = db.execute(
-                'SELECT m.id, m.title FROM meetings m JOIN acl a ON m.id=a.meeting '
-                'WHERE a.user=? ORDER BY m.rowid DESC', (self.principal,),
-            )
-            return [self._meeting_header(dict(row)) for row in rows]
+    def _meetings(self, *, trashed=False):
+        return [self._meeting_header(row) for row in self.store.list_meetings(self.principal, trashed=trashed)]
 
     def _meeting_header(self, row):
         sample = row['id'] == self.sample_id
         title = 'Atlas technical design' if sample else row['title']
         return {
             'id': row['id'], 'title': title, 'mode': 'sample' if sample else 'local',
+            'pinned': bool(row.get('pinned', False)),
             **self._answer_mode(row['id']),
         }
 
@@ -582,13 +582,13 @@ class DesktopBridge:
         return detail
 
     def _selection(self, meeting):
-        return {'meetings': self._meetings(), 'meeting': self._detail(meeting)}
+        return {'meetings': self._meetings(), 'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meeting)}
 
     def bootstrap(self, _payload):
         meetings = self._meetings()
         if not meetings:
             return self.demo({})
-        return {'meetings': meetings, 'meeting': self._detail(meetings[0]['id'])}
+        return {'meetings': meetings, 'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meetings[0]['id'])}
 
     def demo(self, _payload):
         from meeting_copilot.replay import seed
@@ -606,6 +606,35 @@ class DesktopBridge:
 
     def meeting(self, payload):
         return self._detail(required_text(payload, 'meetingId', 80))
+
+    def rename_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be renamed.')
+        self.store.rename(self.principal, meeting, required_text(payload, 'title', 200))
+        return self._selection(meeting)
+
+    def pin_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        pinned = payload.get('pinned')
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be pinned.')
+        if type(pinned) is not bool: raise DesktopError('Choose whether the meeting is pinned.')
+        self.store.pin(self.principal, meeting, pinned)
+        return self._selection(meeting)
+
+    def trash_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be moved to Trash.')
+        capture = self._current_capture()
+        if capture and capture.meeting == meeting:
+            raise DesktopError('Stop recording before moving a meeting to Trash.')
+        self.store.trash(self.principal, meeting)
+        remaining = self._meetings()
+        return self.demo({}) if not remaining else self._selection(remaining[0]['id'])
+
+    def restore_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        self.store.restore(self.principal, meeting)
+        return self._selection(meeting)
 
     def _assistant_for(self, meeting):
         return self.local_assistant if meeting == self.sample_id and self._sample_is_local() else self.assistant
