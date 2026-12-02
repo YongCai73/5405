@@ -69,6 +69,68 @@ class FakeCapture:
         self.finished.set()
 
 
+def test_advanced_import_transcribes_before_optional_speaker_labels(desktop, monkeypatch, tmp_path):
+    """The add-on cannot consume resources before the proven ASR import path."""
+    import meeting_copilot.audio as audio
+
+    desktop.config.speaker_labels = True
+    order = []
+
+    class FakeAsr:
+        def __init__(self, *args, **kwargs):
+            order.append('asr')
+
+        def transcribe(self, path):
+            order.append('transcribe')
+            return [SimpleNamespace(text='A decision was made.', start_ms=0, end_ms=1_500, metadata={})]
+
+        def close(self):
+            order.append('close')
+
+    def labels(path, root, *, expected_speakers):
+        assert expected_speakers == 2
+        order.append('labels')
+        return [(0, 1_500, 0)]
+
+    monkeypatch.setattr(audio, 'LocalASR', FakeAsr)
+    monkeypatch.setattr(audio, 'diarize_audio', labels)
+    media = tmp_path / 'input.mp4'
+    media.write_bytes(b'not-decoded-by-the-fake')
+    result = desktop.import_audio({'meetingId': 'm', 'path': str(media), 'speakerCount': 2})
+
+    assert order == ['asr', 'transcribe', 'close', 'labels']
+    assert result['segments'][0]['speaker'] == 'Speaker 1'
+
+
+def test_advanced_import_keeps_transcript_when_speaker_labels_fail(desktop, monkeypatch, tmp_path):
+    import meeting_copilot.audio as audio
+
+    desktop.config.speaker_labels = True
+
+    class FakeAsr:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, path):
+            return [SimpleNamespace(text='The transcript still imports.', start_ms=0, end_ms=1_500, metadata={})]
+
+        def close(self):
+            pass
+
+    def unavailable(path, root, *, expected_speakers):
+        raise audio.SpeakerLabelError('unsupported codec')
+
+    monkeypatch.setattr(audio, 'LocalASR', FakeAsr)
+    monkeypatch.setattr(audio, 'diarize_audio', unavailable)
+    media = tmp_path / 'input.mp4'
+    media.write_bytes(b'not-decoded-by-the-fake')
+    result = desktop.import_audio({'meetingId': 'm', 'path': str(media), 'speakerCount': 0})
+
+    assert result['segments'][0]['text'] == 'The transcript still imports.'
+    assert result['segments'][0]['speaker'] is None
+    assert 'speaker labels were unavailable' in result['speakerLabelsWarning']
+
+
 @pytest.mark.parametrize('options,expected', [({}, False), ({'lowLatency': False}, False), ({'lowLatency': True}, True)])
 def test_desktop_low_latency_is_opt_in_and_cold_warmup_can_finish(desktop, monkeypatch, options, expected):
     import meeting_copilot.assistant as assistant_module

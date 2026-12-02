@@ -32,8 +32,13 @@ function bridge(action, payload = {}) {
 
 const state = {
   meetings: [],
+  groups: [],
+  trashedMeetings: [],
   meeting: null,
   selectedId: null,
+  meetingSort: "recent",
+  managedMeetingId: null,
+  managedGroupId: null,
   loading: true,
   busy: null,
   selection: 0,
@@ -53,6 +58,13 @@ const state = {
   feedbackTurn: null,
   settings: null,
 };
+
+const PANE_STORAGE_KEY = "meeting-copilot.pane-widths.v1";
+const PANE_MIN_SIDEBAR = 160;
+const PANE_MIN_ASSISTANT = 250;
+const PANE_MIN_MAIN = 360;
+const PANE_GUTTERS = 16;
+let paneDrag = null;
 
 // Used until the backend's skill list arrives, and if an older backend has none.
 const fallbackSkills = [
@@ -101,6 +113,91 @@ function make(tag, className, value) {
   return el;
 }
 
+function defaultPaneWidths() {
+  return window.innerWidth <= 1100 ? { sidebar: 185, assistant: 292 } : { sidebar: 220, assistant: 330 };
+}
+
+function storedPaneWidths() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PANE_STORAGE_KEY));
+    return Number.isFinite(parsed?.sidebar) && Number.isFinite(parsed?.assistant) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePaneWidths(widths) {
+  try { window.localStorage.setItem(PANE_STORAGE_KEY, JSON.stringify(widths)); } catch { /* Local layout remains usable. */ }
+}
+
+function applyPaneWidths(widths, save = false) {
+  const workspace = byId("workspace");
+  if (!workspace?.style || !workspace.getBoundingClientRect) return;
+  const width = workspace.getBoundingClientRect().width;
+  let sidebar = Number(widths.sidebar);
+  let assistant = Number(widths.assistant);
+  if (!Number.isFinite(sidebar) || !Number.isFinite(assistant)) ({ sidebar, assistant } = defaultPaneWidths());
+  sidebar = Math.max(PANE_MIN_SIDEBAR, Math.min(sidebar, Math.max(PANE_MIN_SIDEBAR, width - assistant - PANE_MIN_MAIN - PANE_GUTTERS)));
+  assistant = Math.max(PANE_MIN_ASSISTANT, Math.min(assistant, Math.max(PANE_MIN_ASSISTANT, width - sidebar - PANE_MIN_MAIN - PANE_GUTTERS)));
+  const next = { sidebar: Math.round(sidebar), assistant: Math.round(assistant) };
+  workspace.style.setProperty("--sidebar-width", next.sidebar + "px");
+  workspace.style.setProperty("--assistant-width", next.assistant + "px");
+  byId("sidebar-resizer").setAttribute("aria-valuenow", String(next.sidebar));
+  byId("assistant-resizer").setAttribute("aria-valuenow", String(next.assistant));
+  if (save) savePaneWidths(next);
+  return next;
+}
+
+function resizeFromPointer(event) {
+  if (!paneDrag) return;
+  const workspace = byId("workspace");
+  const bounds = workspace.getBoundingClientRect();
+  const current = paneDrag.widths;
+  const widths = paneDrag.kind === "sidebar"
+    ? { ...current, sidebar: event.clientX - bounds.left }
+    : { ...current, assistant: bounds.right - event.clientX };
+  paneDrag.widths = applyPaneWidths(widths) || current;
+}
+
+function finishPaneResize() {
+  if (!paneDrag) return;
+  savePaneWidths(paneDrag.widths);
+  paneDrag.handle.classList.remove("dragging");
+  document.body.classList.remove("resizing-panes");
+  paneDrag = null;
+}
+
+function initialisePaneResizers() {
+  const workspace = byId("workspace");
+  if (!workspace?.style || !window.addEventListener) return;
+  const initial = applyPaneWidths(storedPaneWidths() || defaultPaneWidths());
+  for (const [id, kind] of [["sidebar-resizer", "sidebar"], ["assistant-resizer", "assistant"]]) {
+    const handle = byId(id);
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      paneDrag = { kind, handle, widths: initial || defaultPaneWidths() };
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing-panes");
+      handle.setPointerCapture?.(event.pointerId);
+      event.preventDefault();
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      const current = storedPaneWidths() || defaultPaneWidths();
+      const step = event.shiftKey ? 40 : 12;
+      const next = kind === "sidebar"
+        ? { ...current, sidebar: current.sidebar + direction * step }
+        : { ...current, assistant: current.assistant - direction * step };
+      applyPaneWidths(next, true);
+    });
+  }
+  document.addEventListener("pointermove", resizeFromPointer);
+  document.addEventListener("pointerup", finishPaneResize);
+  window.addEventListener("resize", () => { applyPaneWidths(storedPaneWidths() || defaultPaneWidths()); });
+}
+
 function duration(milliseconds) {
   const seconds = Math.max(0, Math.floor(Number(milliseconds) / 1000) || 0);
   const mins = Math.floor(seconds / 60);
@@ -140,6 +237,8 @@ function updateRecording(detail) {
 
 function applyCollection(result) {
   state.meetings = result.meetings || [];
+  state.groups = result.groups || [];
+  state.trashedMeetings = result.trashedMeetings || [];
   state.meeting = result.meeting || null;
   state.selectedId = state.meeting?.id || null;
   state.loading = false;
@@ -171,7 +270,12 @@ function renderMeetings() {
   const scroll = list.scrollTop;
   const focused = document.activeElement?.dataset?.meetingId;
   const fragment = document.createDocumentFragment();
-  for (const meeting of state.meetings) {
+  const meetings = [...state.meetings].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    return state.meetingSort === "title" ? titleFor(a).localeCompare(titleFor(b), undefined, { sensitivity: "base" }) : 0;
+  });
+  const appendMeeting = (meeting, target) => {
+    const row = make("div", "meeting-row");
     const item = make("button", "meeting-item");
     item.type = "button";
     item.dataset.meetingId = meeting.id;
@@ -184,16 +288,48 @@ function renderMeetings() {
     const status = state.recordingId === meeting.id
       ? (state.recordingStatuses.get(meeting.id)?.stalled ? "Waiting for audio" : "Recording")
       : (meeting.mode === "sample" ? "Sample meeting" : "Local meeting");
-    info.append(make("span", "meeting-item-name", titleFor(meeting)), make("span", "meeting-item-type", status));
+    const secondary = meeting.pinned ? "Pinned · " + status : status;
+    info.append(make("span", "meeting-item-name", titleFor(meeting)), make("span", "meeting-item-type", secondary));
     item.append(icon, info);
-    fragment.append(item);
-  }
+    row.append(item);
+    if (meeting.mode !== "sample") {
+      const manage = make("button", "meeting-more", "⋯");
+      manage.type = "button";
+      manage.dataset.meetingManage = meeting.id;
+      manage.setAttribute("aria-label", "Manage " + titleFor(meeting));
+      manage.title = "Manage meeting";
+      row.append(manage);
+    }
+    target.append(row);
+  };
+  const appendGroup = (group, rows, ungrouped = false) => {
+    const section = make("section", "meeting-group");
+    const heading = make("div", "meeting-group-heading");
+    heading.append(make("h3", "", ungrouped ? "Ungrouped" : group.title));
+    if (!ungrouped) {
+      const manage = make("button", "group-more", "⋯");
+      manage.type = "button";
+      manage.dataset.groupManage = group.id;
+      manage.setAttribute("aria-label", "Manage group " + group.title);
+      manage.title = "Manage group";
+      heading.append(manage);
+    }
+    section.append(heading);
+    if (rows.length) rows.forEach((meeting) => appendMeeting(meeting, section));
+    else if (!ungrouped) section.append(make("p", "group-empty", "No meetings yet"));
+    fragment.append(section);
+  };
+  const knownGroups = new Set(state.groups.map((group) => group.id));
+  for (const group of state.groups) appendGroup(group, meetings.filter((meeting) => meeting.groupId === group.id));
+  const ungrouped = meetings.filter((meeting) => !meeting.groupId || !knownGroups.has(meeting.groupId));
+  if (ungrouped.length || !state.groups.length) appendGroup(null, ungrouped, true);
   list.replaceChildren(fragment);
   list.scrollTop = scroll;
   if (focused) {
-    Array.from(list.children).find((item) => item.dataset.meetingId === focused)?.focus({ preventScroll: true });
+    Array.from(list.querySelectorAll("button[data-meeting-id]")).find((item) => item.dataset.meetingId === focused)?.focus({ preventScroll: true });
   }
   byId("meeting-count").textContent = state.meetings.length || "";
+  byId("meeting-sort").value = state.meetingSort;
 }
 
 function renderControls() {
@@ -201,7 +337,7 @@ function renderControls() {
   const recording = meeting && state.recordingId === meeting.id;
   const busy = state.busy !== null;
   byId("new-meeting").disabled = busy || state.loading;
-  byId("load-sample").disabled = busy || state.loading;
+  byId("new-group").disabled = busy || state.loading;
   byId("record-button").disabled = !meeting || meeting.mode === "sample" || busy || (state.recordingId !== null && !recording);
   byId("record-button").title = meeting?.mode === "sample" ? "Create a meeting to record audio" : "";
   byId("record-button").classList.toggle("is-recording", Boolean(recording));
@@ -210,6 +346,8 @@ function renderControls() {
   byId("import-button").disabled = !meeting || meeting.mode === "sample" || busy || state.recordingId !== null;
   byId("import-button").title = meeting?.mode === "sample" ? "Create a meeting to import audio" : "";
   byId("import-button").lastChild.textContent = state.busy === "import" ? " Importing…" : " Import audio";
+  byId("cancel-import-button").hidden = state.busy !== "import";
+  byId("cancel-import-button").disabled = false;
   byId("export-button").disabled = !meeting || busy;
   const summaryRequest = state.summaryRequests.get(meeting?.id);
   const generate = byId("generate-summary");
@@ -307,9 +445,17 @@ function renderTranscript() {
     row.dataset.sourceId = id;
     row.classList.toggle("highlighted", id === state.highlighted);
     const timestamp = make("time", "transcript-time", duration(segment.startMs));
+    const meta = make("div", "transcript-meta");
+    meta.append(timestamp);
+    if (segment.speaker) meta.append(make("span", "transcript-speaker", String(segment.speaker)));
     const body = make("p", "transcript-text");
     appendMatched(String(segment.text), body);
-    row.append(timestamp, body);
+    const edit = make("button", "transcript-edit", "Edit");
+    edit.type = "button";
+    edit.disabled = Boolean(state.meeting?.recording) || state.busy !== null;
+    edit.setAttribute("aria-label", "Correct transcript at " + duration(segment.startMs));
+    edit.addEventListener("click", () => openTranscriptEdit(segment));
+    row.append(meta, body, edit);
     rows.append(row);
   }
   list.replaceChildren(rows);
@@ -318,7 +464,7 @@ function renderTranscript() {
   else if (state.loading) showEmpty(empty, "Loading transcript…", "");
   else if (query) showEmpty(empty, "No matching segments", "Try a different search.");
   else if (state.meeting) {
-    if (state.busy === "import") showEmpty(empty, "Transcribing audio…", "The text will appear here when transcription finishes.");
+    if (state.busy === "import") showEmpty(empty, "Transcribing audio locally — no API key required.", "The first transcription may download a speech model.");
     else if (state.recordingId === state.meeting.id) {
       if (state.recordingStatuses.get(state.meeting.id)?.stalled) showEmpty(empty, "Waiting for microphone audio", "Check your microphone connection. You can stop recording or wait for audio to return.");
       else showEmpty(empty, "Listening for speech…", "Transcript segments appear here as they’re ready.");
@@ -326,6 +472,16 @@ function renderTranscript() {
     else showEmpty(empty, "No transcript yet", "Record this meeting or import an audio file to get started.");
   } else showEmpty(empty, "No meeting selected", "Open a meeting to view its transcript.");
   scroll.scrollTop = position;
+}
+
+function openTranscriptEdit(segment) {
+  if (!state.meeting || state.meeting.recording || state.busy) return;
+  const dialog = byId("transcript-edit-dialog");
+  dialog.dataset.meetingId = state.meeting.id;
+  dialog.dataset.segmentId = String(segment.id);
+  byId("transcript-edit-time").textContent = "Timestamp · " + duration(segment.startMs);
+  byId("transcript-edit-text").value = String(segment.text);
+  dialog.showModal();
 }
 
 function appendAnswer(line, paragraph, citations, sourceNumbers) {
@@ -557,6 +713,9 @@ function renderConversation(scrollToEnd = false) {
         const p = make("p", "answer-line");
         appendAnswer(line, p, citations, sourceNumbers);
         answer.append(p);
+      }
+      if (turn.transcriptChanged) {
+        answer.append(make("p", "answer-error", "Transcript updated after this answer. It remains tied to the original sources."));
       }
       if (citations.size) {
         const sources = make("div", "citations");
@@ -796,12 +955,203 @@ function useDetail(detail) {
   renderMeetings();
 }
 
+function managedMeeting() {
+  return state.meetings.find((meeting) => meeting.id === state.managedMeetingId) || null;
+}
+
+function managedGroup() {
+  return state.groups.find((group) => group.id === state.managedGroupId) || null;
+}
+
+function applyGrouping(result) {
+  state.meetings = result.meetings || state.meetings;
+  state.groups = result.groups || state.groups;
+  renderMeetings();
+}
+
+function openGroupDialog(group = null) {
+  state.managedGroupId = group?.id || null;
+  byId("group-dialog-title").textContent = group ? "Edit group" : "New group";
+  byId("group-name").value = group?.title || "";
+  byId("save-group").textContent = group ? "Save group" : "Create group";
+  byId("delete-group").hidden = !group;
+  byId("group-dialog-hint").textContent = group
+    ? "Deleting a group keeps its meetings and returns them to Ungrouped."
+    : "Groups only organize the sidebar. They do not move or duplicate your meeting data.";
+  byId("group-dialog").showModal();
+}
+
+function openMeetingMenu(meetingId) {
+  const meeting = state.meetings.find((item) => item.id === meetingId);
+  if (!meeting || meeting.mode === "sample") return;
+  state.managedMeetingId = meeting.id;
+  byId("meeting-menu-name").textContent = titleFor(meeting);
+  byId("pin-meeting").textContent = meeting.pinned ? "Unpin" : "Pin";
+  byId("meeting-menu-dialog").showModal();
+}
+
+function renderTrash() {
+  const list = byId("trash-list");
+  if (!state.trashedMeetings.length) {
+    list.replaceChildren(make("p", "dialog-hint", "Trash is empty."));
+    return;
+  }
+  list.replaceChildren(...state.trashedMeetings.map((meeting) => {
+    const row = make("div", "trash-row");
+    row.append(make("strong", "", titleFor(meeting)));
+    const actions = make("div", "trash-row-actions");
+    const restore = make("button", "button button-outline", "Restore");
+    restore.type = "button";
+    restore.dataset.restoreMeeting = meeting.id;
+    const remove = make("button", "button button-danger", "Delete");
+    remove.type = "button";
+    remove.dataset.deleteMeeting = meeting.id;
+    remove.setAttribute("aria-label", "Permanently delete " + titleFor(meeting));
+    actions.append(restore, remove);
+    row.append(actions);
+    return row;
+  }));
+}
+
 byId("meeting-list").addEventListener("click", (event) => {
+  const groupManage = event.target.closest("button[data-group-manage]");
+  if (groupManage && !state.busy) {
+    openGroupDialog(state.groups.find((group) => group.id === groupManage.dataset.groupManage));
+    return;
+  }
+  const manage = event.target.closest("button[data-meeting-manage]");
+  if (manage && !state.busy) {
+    openMeetingMenu(manage.dataset.meetingManage);
+    return;
+  }
   const item = event.target.closest("button[data-meeting-id]");
   if (item && !state.busy) void selectMeeting(item.dataset.meetingId);
 });
-byId("load-sample").addEventListener("click", () => {
-  void action("demo", async () => { applyCollection(await bridge("demo")); });
+byId("meeting-sort").addEventListener("change", (event) => {
+  state.meetingSort = event.target.value === "title" ? "title" : "recent";
+  renderMeetings();
+});
+byId("open-trash").addEventListener("click", () => {
+  renderTrash();
+  byId("trash-dialog").showModal();
+});
+byId("rename-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  byId("rename-meeting-input").value = titleFor(meeting);
+  byId("rename-meeting-dialog").showModal();
+});
+byId("rename-meeting-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const meeting = managedMeeting();
+  const title = byId("rename-meeting-input").value.trim();
+  if (!meeting || !title) return;
+  byId("rename-meeting-dialog").close();
+  void action("rename", async () => {
+    applyCollection(await bridge("renameMeeting", { meetingId: meeting.id, title }));
+    toast("Meeting renamed.");
+  });
+});
+byId("pin-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  void action("pin", async () => {
+    applyCollection(await bridge("pinMeeting", { meetingId: meeting.id, pinned: !meeting.pinned }));
+    toast(meeting.pinned ? "Meeting unpinned." : "Meeting pinned.");
+  });
+});
+byId("move-meeting-group").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("meeting-menu-dialog").close();
+  const select = byId("meeting-group-select");
+  select.replaceChildren();
+  const ungrouped = make("option", "", "Ungrouped");
+  ungrouped.value = "";
+  select.append(ungrouped);
+  for (const group of state.groups) {
+    const option = make("option", "", group.title);
+    option.value = group.id;
+    select.append(option);
+  }
+  select.value = meeting.groupId || "";
+  byId("meeting-group-name").textContent = titleFor(meeting);
+  byId("meeting-group-dialog").showModal();
+});
+byId("meeting-group-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  const groupId = byId("meeting-group-select").value || null;
+  byId("meeting-group-dialog").close();
+  void action("group meeting", async () => {
+    applyCollection(await bridge("assignMeetingGroup", { meetingId: meeting.id, groupId }));
+    toast(groupId ? "Meeting moved to its group." : "Meeting moved to Ungrouped.");
+  });
+});
+byId("new-group").addEventListener("click", () => openGroupDialog());
+byId("group-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const title = byId("group-name").value.trim();
+  const group = managedGroup();
+  if (!title) return;
+  byId("group-dialog").close();
+  void action("save group", async () => {
+    applyGrouping(await bridge(group ? "renameGroup" : "createGroup", group ? { groupId: group.id, title } : { title }));
+    toast(group ? "Group renamed." : "Group created.");
+  });
+});
+byId("delete-group").addEventListener("click", () => {
+  const group = managedGroup();
+  if (!group || !window.confirm("Delete '" + group.title + "'? Its meetings will stay and return to Ungrouped.")) return;
+  byId("group-dialog").close();
+  void action("delete group", async () => {
+    applyGrouping(await bridge("deleteGroup", { groupId: group.id }));
+    toast("Group deleted. Its meetings are still available under Ungrouped.");
+  });
+});
+byId("trash-meeting").addEventListener("click", () => {
+  if (!managedMeeting()) return;
+  byId("meeting-menu-dialog").close();
+  byId("trash-meeting-dialog").showModal();
+});
+byId("confirm-trash-meeting").addEventListener("click", () => {
+  const meeting = managedMeeting();
+  if (!meeting) return;
+  byId("trash-meeting-dialog").close();
+  void action("trash", async () => {
+    applyCollection(await bridge("trashMeeting", { meetingId: meeting.id }));
+    toast("Meeting moved to Trash.");
+  });
+});
+byId("trash-list").addEventListener("click", (event) => {
+  const restore = event.target.closest("button[data-restore-meeting]");
+  if (restore) {
+    void action("restore", async () => {
+      applyCollection(await bridge("restoreMeeting", { meetingId: restore.dataset.restoreMeeting }));
+      renderTrash();
+      toast("Meeting restored.");
+    });
+    return;
+  }
+  const remove = event.target.closest("button[data-delete-meeting]");
+  const meeting = state.trashedMeetings.find((item) => item.id === remove?.dataset.deleteMeeting);
+  if (!meeting) return;
+  state.managedMeetingId = meeting.id;
+  byId("permanent-delete-name").textContent = titleFor(meeting);
+  byId("permanent-delete-dialog").showModal();
+});
+byId("confirm-permanent-delete").addEventListener("click", () => {
+  const meeting = state.trashedMeetings.find((item) => item.id === state.managedMeetingId);
+  if (!meeting) return;
+  byId("permanent-delete-dialog").close();
+  void action("delete", async () => {
+    applyCollection(await bridge("deleteMeeting", { meetingId: meeting.id }));
+    renderTrash();
+    toast("Meeting permanently deleted.");
+  });
 });
 byId("new-meeting").addEventListener("click", () => {
   byId("new-form").reset();
@@ -819,6 +1169,23 @@ byId("new-form").addEventListener("submit", (event) => {
 });
 document.querySelectorAll("[data-close]").forEach((button) => {
   button.addEventListener("click", () => byId(button.dataset.close).close());
+});
+byId("transcript-edit-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const dialog = byId("transcript-edit-dialog");
+  const meetingId = dialog.dataset.meetingId;
+  const segmentId = Number(dialog.dataset.segmentId);
+  const text = byId("transcript-edit-text").value.trim();
+  if (!meetingId || !Number.isSafeInteger(segmentId) || segmentId < 1 || !text) {
+    toast("Enter a transcript correction.", true);
+    return;
+  }
+  dialog.close();
+  void action("correct", async () => {
+    useDetail(await bridge("correctTranscript", { meetingId, segmentId, text }));
+    await refreshQuestions(meetingId);
+    toast("Transcript corrected. New answers use the revision; older answers remain marked with their original sources.");
+  });
 });
 byId("dismiss-toast").addEventListener("click", () => { byId("toast").hidden = true; });
 
@@ -856,15 +1223,25 @@ byId("generate-summary").addEventListener("click", () => {
   const meeting = state.meeting;
   if (meeting?.segments.length) void requestSummary(meeting.id, !meeting.recording);
 });
+function importAudio(meetingId) {
+  void action("import", async () => {
+    const detail = await bridge("importAudio", { meetingId, speakerLabels: Boolean(state.settings?.speakerLabels) });
+    if (!detail || detail.cancelled) return;
+    useDetail(detail);
+    toast(detail.speakerLabelsWarning || "Audio import completed.");
+  });
+}
 byId("import-button").addEventListener("click", () => {
   const meetingId = state.meeting?.id;
   if (!meetingId) return;
-  void action("import", async () => {
-    const detail = await bridge("importAudio", { meetingId });
-    if (!detail || detail.cancelled) return;
-    useDetail(detail);
-    toast("Audio import completed.");
-  });
+  importAudio(meetingId);
+});
+byId("cancel-import-button").addEventListener("click", () => {
+  if (state.busy !== "import") return;
+  byId("cancel-import-button").disabled = true;
+  bridge("cancelImport").then((result) => {
+    if (result?.cancelled) toast("Import cancelled.");
+  }).catch((error) => toast(error.message, true));
 });
 byId("export-button").addEventListener("click", () => {
   const meetingId = state.meeting?.id;
@@ -940,19 +1317,99 @@ byId("feedback-form").addEventListener("submit", (event) => {
 });
 byId("open-settings").addEventListener("click", () => { void openSettings(); });
 byId("setup-model").addEventListener("click", () => { void openSettings(); });
+function count(value) { return typeof value === "number" ? value.toLocaleString() : "—"; }
+function ms(value) { return typeof value === "number" ? Math.round(value).toLocaleString() + " ms" : "—"; }
+function money(value) { return typeof value === "number" ? "$" + value.toFixed(value < 0.01 ? 4 : 2) : "Not configured"; }
+function renderUsage(report) {
+  const data = report.requests || {};
+  byId("usage-scope").textContent = report.scope || "This computer only.";
+  byId("usage-requests").textContent = count(data.requests);
+  byId("usage-success-rate").textContent = data.successRate == null ? "—" : data.successRate + "%";
+  byId("usage-tokens").textContent = data.tokenMeasurements ? count(data.inputTokens) + " in · " + count(data.outputTokens) + " out" : "Not returned";
+  byId("usage-cost").textContent = money(data.estimatedCostUsd);
+  byId("usage-p50").textContent = ms(data.p50LatencyMs);
+  byId("usage-p95").textContent = ms(data.p95LatencyMs);
+  byId("usage-detail").textContent = data.requests ? count(data.succeeded) + " succeeded · " + count(data.failed) + " failed" : "No observed model calls yet. New calls will appear here without storing their content.";
+  const breakdown = byId("usage-breakdown");
+  breakdown.replaceChildren(...(report.byModel || []).map((row) => {
+    const item = make("section", "usage-row");
+    item.append(make("strong", "", row.configuration));
+    item.append(make("span", "", count(row.requests) + " calls · " + (row.successRate ?? "—") + "% success · p95 " + ms(row.p95LatencyMs)));
+    return item;
+  }));
+  byId("usage-limits").textContent = report.limits || "";
+}
+async function openUsage() {
+  await settingsAction(async () => {
+    renderUsage(await bridge("usage"));
+    byId("usage-dialog").showModal();
+  });
+}
+byId("open-usage").addEventListener("click", () => { void openUsage(); });
+byId("refresh-usage").addEventListener("click", () => { void openUsage(); });
+function chosenPreset(id = byId("model-preset").value) {
+  return (state.settings?.presets || []).find((preset) => preset.id === id);
+}
+function renderModelChoice(presetId, model) {
+  const preset = chosenPreset(presetId);
+  const models = Array.isArray(preset?.models) ? preset.models.filter((value) => typeof value === "string" && value) : [];
+  const local = presetId === "local";
+  const known = models.includes(model);
+  const select = byId("model-choice");
+  select.replaceChildren(...models.map((value) => {
+    const option = make("option", "", value);
+    option.value = value;
+    return option;
+  }));
+  const custom = make("option", "", "Custom model name…");
+  custom.value = "__custom__";
+  select.append(custom);
+  select.value = local ? "__custom__" : (known ? model : "__custom__");
+  byId("model-name").value = known ? "" : model;
+  byId("custom-model-row").hidden = local || known;
+}
+function selectedModelName() {
+  return byId("model-choice").value === "__custom__" ? byId("model-name").value.trim() : byId("model-choice").value;
+}
+function renderEndpointSettings(presetId) {
+  const local = presetId === "local";
+  const required = presetId === "custom";
+  const expanded = required || byId("toggle-endpoint").dataset.expanded === "true";
+  // A custom compatible endpoint cannot work without its URL, so keep its field
+  // plainly visible rather than offering a misleading hide/show control.
+  byId("toggle-endpoint").hidden = local || required;
+  byId("toggle-endpoint").disabled = local || required;
+  byId("toggle-endpoint").textContent = expanded ? "Hide advanced connection settings" : "Advanced connection settings";
+  byId("endpoint-settings").hidden = local || !expanded;
+  byId("endpoint-required").textContent = required ? "(required)" : "(optional)";
+  byId("endpoint-hint").textContent = required
+    ? "This provider needs its OpenAI-compatible endpoint, for example a company gateway or local server."
+    : "Most providers use their default address. Change this only for a compatible gateway, proxy or local server.";
+}
 byId("model-preset").addEventListener("change", (event) => {
-  const preset = (state.settings?.presets || []).find((row) => row.id === event.target.value);
+  const preset = chosenPreset(event.target.value);
   if (!preset) return;
   // Switching provider starts from that provider's defaults; the saved one keeps its saved values.
   const saved = state.settings.preset === preset.id;
-  byId("model-name").value = saved ? state.settings.model : preset.model;
+  renderModelChoice(preset.id, saved ? state.settings.model : preset.model);
   byId("model-base-url").value = saved ? state.settings.baseUrl : preset.baseUrl;
+  byId("toggle-endpoint").dataset.expanded = preset.id === "custom" ? "true" : "false";
   if (!saved) byId("model-consent").checked = false;
   byId("model-test-status").textContent = "";
   renderModelFields(preset.id);
   if (!saved && preset.id !== "local") {
     byId("settings-key-status").textContent = "Keys are kept per provider and never reused for another one. Paste this provider's key.";
   } else if (saved) renderSettings(state.settings);
+});
+byId("model-choice").addEventListener("change", () => {
+  const custom = byId("model-choice").value === "__custom__";
+  byId("custom-model-row").hidden = !custom;
+  if (!custom) byId("model-name").value = "";
+});
+byId("toggle-endpoint").addEventListener("click", () => {
+  const toggle = byId("toggle-endpoint");
+  toggle.dataset.expanded = toggle.dataset.expanded === "true" ? "false" : "true";
+  renderEndpointSettings(byId("model-preset").value);
 });
 byId("model-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -962,13 +1419,20 @@ byId("model-form").addEventListener("submit", (event) => {
   field.value = "";
   const payload = {
     preset: byId("model-preset").value,
-    model: byId("model-name").value.trim(),
+    model: selectedModelName(),
     baseUrl: byId("model-base-url").value.trim(),
     sendEvidence: byId("model-consent").checked,
     researchRetries: wholeNumber("research-retries", state.settings.researchRetriesLimit ?? 5),
     toolRounds: wholeNumber("tool-rounds", state.settings.toolRoundsLimit ?? 2),
+    speakerLabels: byId("speaker-labels").checked,
     key,
   };
+  if (Object.hasOwn(state.settings || {}, "inputCostPerMillion")) {
+    payload.pricing = {
+      inputCostPerMillion: optionalPrice("input-cost-per-million"),
+      outputCostPerMillion: optionalPrice("output-cost-per-million"),
+    };
+  }
   void settingsAction(async () => {
     applySettings(await bridge("saveModelSettings", payload));
     byId("model-test-status").textContent = "";
@@ -990,6 +1454,13 @@ byId("remove-key").addEventListener("click", () => {
   void settingsAction(async () => {
     applySettings(await bridge("deleteApiKey"));
     toast("Saved API key removed.");
+  });
+});
+byId("download-speaker-labels").addEventListener("click", () => {
+  void settingsAction(async () => {
+    byId("speaker-labels-status").textContent = "Downloading the local speaker-label pack…";
+    applySettings(await bridge("downloadSpeakerLabels"));
+    toast("Local speaker-label pack installed. Enable it and save when you want labels on imported audio.");
   });
 });
 byId("preference-form").addEventListener("submit", (event) => {
@@ -1103,18 +1574,29 @@ function wholeNumber(id, limit) {
   return Number.isFinite(typed) ? Math.min(limit, Math.max(0, typed)) : 0;
 }
 
+function optionalPrice(id) {
+  const value = byId(id).value.trim();
+  if (!value) return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
 function renderModelFields(presetId) {
   const local = presetId === "local";
   const settings = state.settings;
+  byId("model-choice").disabled = local;
   byId("model-name").disabled = local;
   byId("model-base-url").disabled = local;
   byId("model-consent").disabled = local;
   byId("research-retries").disabled = local;
   byId("tool-rounds").disabled = local;
+  byId("input-cost-per-million").disabled = local;
+  byId("output-cost-per-million").disabled = local;
   byId("api-key-input").disabled = local || !settings.keyStoreAvailable;
   byId("remove-key").disabled = !settings.keySaved;
   // Testing uses what is saved, so it is offered for the saved provider only.
   byId("test-model").disabled = settings.provider === "demo" || settings.preset !== presetId;
+  renderEndpointSettings(presetId);
 }
 
 function renderSettings(settings) {
@@ -1132,11 +1614,26 @@ function renderSettings(settings) {
     return option;
   }));
   select.value = settings.preset;
-  byId("model-name").value = settings.model;
+  renderModelChoice(settings.preset, settings.model);
   byId("model-base-url").value = settings.baseUrl;
+  byId("toggle-endpoint").dataset.expanded = settings.preset === "custom" ? "true" : "false";
   byId("model-consent").checked = settings.sendEvidence;
   byId("research-retries").value = String(settings.researchRetries ?? 1);
   byId("tool-rounds").value = String(settings.toolRounds ?? 1);
+  byId("input-cost-per-million").value = settings.inputCostPerMillion ?? "";
+  byId("output-cost-per-million").value = settings.outputCostPerMillion ?? "";
+  const speakerPack = settings.speakerPack || { installed: false, downloadBytes: 46_000_000 };
+  const speakerToggle = byId("speaker-labels");
+  const speakerDownload = byId("download-speaker-labels");
+  speakerToggle.checked = Boolean(settings.speakerLabels);
+  speakerToggle.disabled = !speakerPack.installed;
+  speakerDownload.disabled = state.busy !== null || speakerPack.installed;
+  speakerDownload.textContent = speakerPack.installed
+    ? "Local speaker-label pack installed"
+    : "Download local speaker-label pack (about " + Math.round((speakerPack.downloadBytes || 46_000_000) / 1_000_000) + " MB)";
+  byId("speaker-labels-status").textContent = speakerPack.installed
+    ? "Installed privately on this computer. Labels are anonymous (Speaker 1, Speaker 2) and run offline."
+    : "Download once without an account. The pack is only used if you turn this option on and then import audio.";
   let status = settings.keySaved
     ? "A key for " + settings.keyHost + " is saved in this computer's credential store. Paste a new one only to replace it."
     : (settings.keyHost ? "No key is saved for " + settings.keyHost + " yet. " : "")
@@ -1252,6 +1749,7 @@ async function boot() {
     toast(error.message, true);
   }
 }
+initialisePaneResizers();
 void boot();
 window.setInterval(() => { void refreshRecording(); }, 1500);
 window.setInterval(() => {

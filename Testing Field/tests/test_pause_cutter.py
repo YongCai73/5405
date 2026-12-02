@@ -84,7 +84,7 @@ class FakeClock:
         self.now += seconds
 
 
-def fake_capture(monkeypatch, audio_module, batches, sources=('sounddevice:7',)):
+def fake_capture(monkeypatch, audio_module, batches, sources=('sounddevice:7',), asr_segments=None):
     """Patch capture/ASR: the backend returns `batches` in order, then no more audio."""
     from types import SimpleNamespace
     pending = list(batches)
@@ -110,7 +110,7 @@ def fake_capture(monkeypatch, audio_module, batches, sources=('sounddevice:7',))
             pass
 
         def transcribe(self, path):
-            return [SimpleNamespace(text='Before the headset dropped.', start_ms=0, end_ms=500)]
+            return asr_segments or [SimpleNamespace(text='Before the headset dropped.', start_ms=0, end_ms=500)]
 
         def close(self):
             pass
@@ -200,6 +200,101 @@ def test_junk_filter_drops_invented_fragments_and_keeps_real_speech():
     assert junk_reason(seg('I will see you in the next one.', 0, 300, [0.1, 0.2, 0.1])) == 'short_low_confidence'
     assert junk_reason(seg('.', 0, 100, [0.5])) == 'no_words'
     assert junk_reason(seg('Thanks.', 0, 2000, [0.4], no_speech=0.8, logprob=-1.5)) == 'no_speech'
+
+
+def test_imported_audio_groups_asr_fragments_into_readable_timed_sentences():
+    from meeting_copilot.audio import sentence_segments
+
+    rows = list(sentence_segments([
+        seg('We should choose', 0, 700),
+        seg('SQLite for the first release.', 710, 1900),
+        seg('It keeps deployment simple', 2200, 3000),
+        seg('and local.', 3010, 3600),
+        seg('A separate point', 6000, 6800),
+    ]))
+
+    assert [(row.text, row.start_ms, row.end_ms) for row in rows] == [
+        ('We should choose SQLite for the first release.', 0, 1900),
+        ('It keeps deployment simple and local.', 2200, 3600),
+        ('A separate point', 6000, 6800),
+    ]
+
+
+def test_imported_audio_does_not_make_a_large_paragraph_when_asr_misses_punctuation():
+    from meeting_copilot.audio import sentence_segments
+
+    rows = list(sentence_segments([
+        seg('This is still the same speaker', 0, 4000),
+        seg('and the recognizer did not add punctuation', 4100, 9000),
+        seg('so the next phrase starts a new readable row', 9100, 13000),
+    ]))
+
+    assert [row.text for row in rows] == [
+        'This is still the same speaker and the recognizer did not add punctuation',
+        'so the next phrase starts a new readable row',
+    ]
+    assert [(row.start_ms, row.end_ms) for row in rows] == [(0, 9000), (9100, 13000)]
+
+
+def test_word_timestamps_bound_long_single_asr_windows_without_rewriting_speech():
+    from meeting_copilot.audio import sentence_segments, word_fragments
+    from types import SimpleNamespace
+
+    # One Whisper decoding window can be much longer than a readable subtitle.
+    # Word timestamps let the UI cut it without inventing or rewriting words.
+    decoded = [SimpleNamespace(
+        text='irrelevant when word timestamps are present', start_ms=0, end_ms=7000,
+        metadata={'words': [
+            {'word': 'I think', 'start': 0.0, 'end': 0.8},
+            {'word': 'SQLite is safer.', 'start': 0.8, 'end': 1.8},
+            {'word': 'I agree', 'start': 2.0, 'end': 2.8},
+            {'word': 'because deployment stays simple', 'start': 2.8, 'end': 5.1},
+            {'word': 'and local', 'start': 5.1, 'end': 7.0},
+        ]},
+    )]
+    rows = list(sentence_segments(
+        word_fragments(decoded),
+        max_duration_ms=4000,
+    ))
+
+    assert [row.text for row in rows] == [
+        'I think SQLite is safer.',
+        'I agree because deployment stays simple',
+        'and local',
+    ]
+    assert [(row.start_ms, row.end_ms) for row in rows] == [(0, 1800), (2000, 5100), (5100, 7000)]
+
+
+def test_live_capture_uses_the_same_readable_boundaries_as_imported_audio(monkeypatch, store):
+    from types import SimpleNamespace
+    import meeting_copilot.audio as audio
+
+    batch = SimpleNamespace(sample_rate=RATE, channels=1, start_frame=0, end_frame=RATE,
+                            pcm_s16le=tone(1.0, 3000))
+    raw = SimpleNamespace(text='one long decoder window', start_ms=0, end_ms=13_000, metadata={'words': [
+        {'word': 'We need', 'start': 0.0, 'end': 0.5},
+        {'word': 'a concrete', 'start': 0.5, 'end': 6.0},
+        {'word': 'decision soon', 'start': 6.0, 'end': 11.9},
+        {'word': 'today', 'start': 12.0, 'end': 13.0},
+    ]})
+    fake_capture(monkeypatch, audio, [batch], asr_segments=[raw])
+    result = audio.listen(store, 'alice', 'm', store.root, 'sounddevice:7', 5, True)
+    with store.read() as db:
+        rows = db.execute("SELECT text,start_ms,end_ms FROM evidence WHERE meeting='m' ORDER BY id").fetchall()
+    assert result['processed'] == 2
+    assert [(row['text'], row['start_ms'], row['end_ms']) for row in rows] == [
+        ('We need a concrete decision soon', 0, 11_900), ('today', 12_000, 13_000),
+    ]
+
+
+def test_speaker_label_uses_the_voice_with_most_overlap():
+    import meeting_copilot.audio as audio
+
+    sentence = audio.SentenceSegment('A readable sentence.', 1_000, 5_000)
+    # Speaker 1 covers two seconds, while speaker 2 covers one: labels are
+    # anonymous and attach to the readable ASR row without changing its text.
+    assert audio.speaker_for_segment(sentence, [(0, 3_000, 0), (3_000, 4_000, 1)]) == 'Speaker 1'
+    assert audio.speaker_for_segment(sentence, [(6_000, 7_000, 0)]) is None
 
 
 def test_local_asr_counts_dropped_junk(monkeypatch):

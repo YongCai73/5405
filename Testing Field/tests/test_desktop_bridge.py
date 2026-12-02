@@ -49,6 +49,101 @@ def test_desktop_meetings_citations_and_private_export(tmp_path):
     assert replies[-1]['result']['meeting']['title'] == 'Next meeting'
 
 
+def test_desktop_meeting_management_keeps_trash_reversible(tmp_path):
+    data = tmp_path / 'Meeting Copilot'
+    created = run_bridge(data, [
+        ('create', {'title': 'First review'}),
+        ('create', {'title': 'Second review'}),
+    ])
+    first = created[0]['result']['meeting']['id']
+    replies = run_bridge(data, [
+        ('renameMeeting', {'meetingId': first, 'title': 'Architecture review'}),
+        ('pinMeeting', {'meetingId': first, 'pinned': True}),
+        ('trashMeeting', {'meetingId': first}),
+        ('restoreMeeting', {'meetingId': first}),
+    ])
+    assert all(reply['ok'] for reply in replies)
+    pinned = replies[1]['result']['meetings'][0]
+    assert pinned['id'] == first and pinned['pinned'] is True
+    trashed = replies[2]['result']
+    assert [row['id'] for row in trashed['trashedMeetings']] == [first]
+    assert all(row['id'] != first for row in trashed['meetings'])
+    restored = replies[3]['result']
+    assert restored['meeting']['id'] == first
+    assert restored['meeting']['title'] == 'Architecture review'
+    assert restored['trashedMeetings'] == []
+    deleted = run_bridge(data, [
+        ('deleteMeeting', {'meetingId': first}),
+        ('trashMeeting', {'meetingId': first}),
+        ('deleteMeeting', {'meetingId': first}),
+    ])
+    assert deleted[0]['ok'] is False
+    assert deleted[1]['ok'] is True and deleted[2]['ok'] is True
+    assert all(row['id'] != first for row in deleted[2]['result']['meetings'])
+    assert all(row['id'] != first for row in deleted[2]['result']['trashedMeetings'])
+
+
+def test_desktop_meeting_groups_only_organize_owned_meetings(tmp_path):
+    data = tmp_path / 'Meeting Copilot'
+    created = run_bridge(data, [('create', {'title': 'Research review'})])
+    meeting = created[0]['result']['meeting']['id']
+    groups = run_bridge(data, [('createGroup', {'title': 'Thesis'})])
+    group = groups[0]['result']['groups'][0]
+    assert group['title'] == 'Thesis'
+
+    assigned = run_bridge(data, [('assignMeetingGroup', {'meetingId': meeting, 'groupId': group['id']})])
+    matching = next(row for row in assigned[0]['result']['meetings'] if row['id'] == meeting)
+    assert matching['groupId'] == group['id']
+
+    deleted = run_bridge(data, [('deleteGroup', {'groupId': group['id']})])
+    matching = next(row for row in deleted[0]['result']['meetings'] if row['id'] == meeting)
+    assert deleted[0]['result']['groups'] == []
+    assert matching['groupId'] is None
+    assert matching['title'] == 'Research review'
+
+
+def test_desktop_transcript_correction_appends_a_revision_and_rejects_stale_rows(tmp_path):
+    workspace = tmp_path / 'Meeting Copilot'
+    data = workspace / 'data'
+    store = Store(data / 'evidence.db')
+    store.create('local-host', 'team', 'Team meeting')
+    original = store.ingest('local-host', 'team', {
+        'event_id': 'event-1', 'segment_id': 'segment-1', 'seq': 1, 'revision': 1,
+        'start_ms': 12_000, 'end_ms': 15_000, 'text': 'SQLite is local.', 'final': True,
+    })
+    old_snapshot = store.snapshot('local-host', 'team')
+    store.close()
+
+    replies = run_bridge(workspace, [
+        ('meeting', {'meetingId': 'team'}),
+        ('correctTranscript', {'meetingId': 'team', 'segmentId': original,
+                               'text': 'SQLite is preferred for deployment simplicity.'}),
+        ('meeting', {'meetingId': 'team'}),
+        ('correctTranscript', {'meetingId': 'team', 'segmentId': original, 'text': 'stale edit'}),
+        ('correctTranscript', {'meetingId': 'team', 'segmentId': 'not-an-id', 'text': 'bad input'}),
+    ])
+    assert [reply['ok'] for reply in replies] == [True, True, True, False, False], replies
+    before, corrected, after = (replies[index]['result'] for index in range(3))
+    assert before['segments'][0]['id'] == original and before['segments'][0]['text'] == 'SQLite is local.'
+    segment = corrected['segments'][0]
+    assert segment['id'] != original and segment['text'] == 'SQLite is preferred for deployment simplicity.'
+    assert (segment['startMs'], segment['endMs']) == (12_000, 15_000)
+    assert after['segments'] == corrected['segments']
+    assert 'changed' in replies[3]['error'].lower() and 'segment' in replies[4]['error'].lower()
+
+    store = Store(data / 'evidence.db')
+    new_snapshot = store.snapshot('local-host', 'team')
+    with store.read() as db:
+        rows = db.execute("SELECT id, revision, text, start_ms, end_ms FROM evidence WHERE meeting='team' ORDER BY id").fetchall()
+    assert [(row['revision'], row['text'], row['start_ms'], row['end_ms']) for row in rows] == [
+        (1, 'SQLite is local.', 12_000, 15_000),
+        (2, 'SQLite is preferred for deployment simplicity.', 12_000, 15_000),
+    ]
+    assert original in json.loads(store.snapshot_info('local-host', old_snapshot)['refs'])
+    assert segment['id'] in json.loads(store.snapshot_info('local-host', new_snapshot)['refs'])
+    store.close()
+
+
 def test_trusted_config_and_local_sample_export(tmp_path, monkeypatch):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()

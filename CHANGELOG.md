@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Local transcription now turns word-timestamped ASR output into readable,
+  bounded sentence segments for both imported audio and live capture.
+- Optional, offline speaker labels for imported audio: one-click model download,
+  anonymous labels, a per-meeting expected-speaker choice, and a guard that
+  omits implausible automatic clustering instead of showing fragmented labels.
+- Imported audio can be cancelled during transcription or speaker processing;
+  no partial transcript is saved and the local backend is restarted ready for
+  the next request.
+- Windows developer builds reuse the project virtual environment instead of
+  copying it on every rebuild. The portable-package workflow remains separate.
+
 ## 0.3.1 (2026-11-28)
 
 Documentation and repository layout only. The program is unchanged from 0.3.0.

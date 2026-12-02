@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Media.Imaging;
 
 namespace MeetingCopilot.Windows;
 
@@ -11,22 +12,37 @@ public partial class MainWindow : Window
 {
     private static readonly HashSet<string> Actions = new(StringComparer.Ordinal)
     {
-        "bootstrap", "meeting", "demo", "create", "ask", "summary", "export", "importAudio",
-        "devices", "startRecording", "stopRecording", "beginQuestion", "resumeQuestion", "questionHistory",
-        "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "testModel", "deleteApiKey",
+        "bootstrap", "meeting", "demo", "create", "renameMeeting", "pinMeeting", "trashMeeting", "restoreMeeting", "deleteMeeting", "createGroup", "renameGroup", "deleteGroup", "assignMeetingGroup", "ask", "summary", "export", "importAudio", "cancelImport",
+        "devices", "startRecording", "stopRecording", "beginQuestion", "resumeQuestion", "questionHistory", "correctTranscript",
+        "skills", "feedback", "preferences", "suggest", "settings", "saveModelSettings", "downloadSpeakerLabels", "testModel", "deleteApiKey", "usage",
     };
     private readonly BackendClient backend = new();
     private readonly ConcurrentDictionary<string, FileTransfer> transfers = new();
     private readonly ConcurrentDictionary<string, byte> pending = new();
     private string? root;
+    private string? activeImportId;
 
     public MainWindow()
     {
         InitializeComponent();
+        LoadDraftIcon();
         Loaded += StartAsync;
         Closing += CloseAsync;
         backend.Reply += reply => Dispatcher.InvokeAsync(() => ReplyAsync(reply));
         backend.Stopped += () => Dispatcher.InvokeAsync(BackendStopped);
+    }
+
+    private void LoadDraftIcon()
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "MeetingCopilot-draft.ico");
+            if (File.Exists(path)) Icon = BitmapFrame.Create(new Uri(path), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        }
+        catch (Exception)
+        {
+            // A missing draft asset must never stop the meeting workspace from opening.
+        }
     }
 
     private async void StartAsync(object sender, RoutedEventArgs args)
@@ -75,6 +91,11 @@ public partial class MainWindow : Window
 
         try
         {
+            if (action == "cancelImport")
+            {
+                await CancelImportAsync(id);
+                return;
+            }
             if (action is "importAudio" or "export")
             {
                 if (!await ChooseTransferAsync(id, action, payload)) return;
@@ -99,16 +120,32 @@ public partial class MainWindow : Window
             await DeliverAsync(new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = new JsonObject { ["cancelled"] = true } });
             return false;
         }
+        int? speakerCount = null;
+        if (action == "importAudio" && payload["speakerLabels"] is JsonValue labels
+            && labels.TryGetValue<bool>(out var useLabels) && useLabels)
+        {
+            // Ask only after the user has selected the file, and keep this
+            // choice scoped to this one import rather than global Settings.
+            speakerCount = SpeakerCountDialog.Pick(this);
+            if (speakerCount is null)
+            {
+                await DeliverAsync(new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = new JsonObject { ["cancelled"] = true } });
+                return false;
+            }
+        }
         var folder = Path.Combine(Path.GetTempPath(), "MeetingCopilot", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var temporary = Path.Combine(folder, action == "importAudio" ? Path.GetFileName(selected) : "meeting.json");
         if (action == "importAudio") File.Copy(selected, temporary, overwrite: false);
         transfers[id] = new FileTransfer(folder, temporary, action == "export" ? selected : null);
         pending.TryAdd(id, 0);
+        var backendPayload = new JsonObject { ["meetingId"] = meeting, ["path"] = temporary };
+        if (speakerCount is not null) backendPayload["speakerCount"] = speakerCount.Value;
+        if (action == "importAudio") activeImportId = id;
         await backend.SendAsync(new JsonObject
         {
             ["id"] = id, ["action"] = action,
-            ["payload"] = new JsonObject { ["meetingId"] = meeting, ["path"] = temporary },
+            ["payload"] = backendPayload,
         });
         return true;
     }
@@ -130,6 +167,7 @@ public partial class MainWindow : Window
         var id = Text(reply["id"]);
         if (id is null) return;
         pending.TryRemove(id, out _);
+        if (id == activeImportId) activeImportId = null;
         if (transfers.TryRemove(id, out var transfer))
         {
             try
@@ -148,6 +186,34 @@ public partial class MainWindow : Window
             finally { try { Directory.Delete(transfer.Folder, recursive: true); } catch (IOException) { } }
         }
         await DeliverAsync(reply);
+    }
+
+    private async Task CancelImportAsync(string cancelRequestId)
+    {
+        var importId = activeImportId;
+        if (importId is null)
+        {
+            await DeliverAsync(new JsonObject { ["id"] = cancelRequestId, ["ok"] = true, ["result"] = new JsonObject { ["cancelled"] = false } });
+            return;
+        }
+        activeImportId = null;
+        pending.TryRemove(importId, out _);
+        if (transfers.TryRemove(importId, out var transfer))
+        {
+            try { Directory.Delete(transfer.Folder, recursive: true); }
+            catch (IOException) { }
+        }
+        await backend.AbortAsync();
+        await DeliverAsync(new JsonObject { ["id"] = importId, ["ok"] = false, ["error"] = "Cancelled." });
+        try
+        {
+            await backend.StartAsync(root!, CancellationToken.None);
+            await DeliverAsync(new JsonObject { ["id"] = cancelRequestId, ["ok"] = true, ["result"] = new JsonObject { ["cancelled"] = true } });
+        }
+        catch (Exception error)
+        {
+            await DeliverAsync(new JsonObject { ["id"] = cancelRequestId, ["ok"] = false, ["error"] = SafeError(error) });
+        }
     }
 
     private async Task DeliverAsync(JsonObject reply)

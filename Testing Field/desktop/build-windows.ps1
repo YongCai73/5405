@@ -50,7 +50,12 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     dotnet publish $projectFile --configuration Release --output $app --self-contained false
     New-Item -ItemType Directory -Path (Join-Path $runtime 'desktop') | Out-Null
-    Copy-Item -LiteralPath $pythonEnvironment -Destination (Join-Path $runtime '.venv') -Recurse
+    # This is a developer bundle, not the portable release package. Reuse the
+    # project's environment through a junction rather than copying hundreds of
+    # megabytes on every local rebuild. The portable-package script builds a
+    # standalone Python runtime separately.
+    $bundledVenv = Join-Path $runtime '.venv'
+    New-Item -ItemType Junction -Path $bundledVenv -Target $pythonEnvironment | Out-Null
     Copy-Item -LiteralPath (Join-Path $projectRoot 'src') -Destination (Join-Path $runtime 'src') -Recurse
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'bridge.py') -Destination (Join-Path $runtime 'desktop\bridge.py')
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'minutes.py') -Destination (Join-Path $runtime 'desktop\minutes.py')
@@ -60,6 +65,9 @@ try {
     Write-Output (Join-Path $destination 'Meeting Copilot\MeetingCopilot.Windows.exe')
 }
 catch {
-    Write-Error "The bundle was not published. The staging directory was retained for inspection: $stage"
+    # Keep the original terminating error intact. With $ErrorActionPreference set
+    # to Stop, an ordinary Write-Error here would replace it with this generic
+    # message and make a packaging failure impossible to diagnose.
+    Write-Error -ErrorAction Continue "The bundle was not published. The staging directory was retained for inspection: $stage"
     throw
 }

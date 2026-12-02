@@ -28,6 +28,14 @@ def test_idempotency_collision_gap_revision(store,event):
     assert len(store.evidence('alice',store.snapshot('alice','m')))==2
 
 
+def test_speaker_label_is_metadata_and_survives_a_text_revision(store,event):
+    rid=store.ingest('alice','m',{**event,'speaker':'Speaker 2'})
+    rewrite=store.ingest('alice','m',{**event,'event_id':'speaker-rewrite','seq':2,'revision':2,
+                                     'text':'Corrected transcript text.','speaker':'Speaker 2'})
+    current=store.evidence('alice',store.snapshot('alice','m'))
+    assert rid != rewrite and current[0]['speaker']=='Speaker 2'
+
+
 def test_older_revision_never_replaces_newer(store,event):
     store.ingest('alice','m',{**event,'revision':3});store.ingest('alice','m',{**event,'event_id':'older','seq':2,'revision':1,'text':'stale'})
     assert store.evidence('alice',store.snapshot('alice','m'))[0]['revision']==3

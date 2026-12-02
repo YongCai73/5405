@@ -181,7 +181,7 @@ def test_opening_another_store_cannot_release_active_sqlite_write_lock(store, mo
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1], timeout=0.1)
 try:
-    db.execute("INSERT INTO meetings VALUES('competing','Competing writer','alice')")
+    db.execute("INSERT INTO meetings(id,title,owner) VALUES('competing','Competing writer','alice')")
     db.commit()
     print('committed')
 except sqlite3.OperationalError as exc:
@@ -213,7 +213,7 @@ finally:
     with ThreadPoolExecutor(1) as pool:
         try:
             with store.tx() as db:
-                db.execute("INSERT INTO meetings VALUES('held','Uncommitted writer','alice')")
+                db.execute("INSERT INTO meetings(id,title,owner) VALUES('held','Uncommitted writer','alice')")
                 db.execute("INSERT INTO acl VALUES('held','alice')")
                 assert competing_write() == 'locked'
                 monkeypatch.setattr(store_module.sqlite3, 'connect', pause_before_sqlite_connect)

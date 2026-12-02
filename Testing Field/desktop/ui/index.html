@@ -9,22 +9,25 @@
   <script defer src="app.js"></script>
 </head>
 <body>
-  <div class="workspace">
+  <div class="workspace" id="workspace">
     <aside class="sidebar" aria-label="Meetings">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <span>Meeting Copilot</span>
       </div>
       <button type="button" class="button new-meeting" id="new-meeting"><span class="plus" aria-hidden="true">+</span> New meeting</button>
-      <div class="meeting-heading"><h2>Meetings</h2><span id="meeting-count"></span></div>
+      <div class="meeting-heading"><h2>Meetings</h2><span class="meeting-heading-controls"><label class="visually-hidden" for="meeting-sort">Sort meetings</label><select id="meeting-sort" aria-label="Sort meetings"><option value="recent">Recent</option><option value="title">Name</option></select><span id="meeting-count"></span></span></div>
+      <div class="meeting-group-toolbar"><button type="button" class="new-group-button" id="new-group"><span aria-hidden="true">+</span> New group</button></div>
       <nav class="meeting-list" id="meeting-list" aria-label="Meeting list"></nav>
       <div class="sidebar-footer">
-        <button type="button" class="sample-button" id="load-sample"><span class="icon icon-note" aria-hidden="true"></span> Open sample meeting</button>
+        <button type="button" class="sample-button" id="open-trash"><svg class="trash-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M6.25 4.5V3.2h3.5v1.3M5 6l.55 7h4.9L11 6M7 8v3M9 8v3" /></svg>Trash</button>
         <button type="button" class="sample-button" id="open-suggest"><span class="footer-symbol" aria-hidden="true">✦</span> Suggest improvements</button>
+        <button type="button" class="sample-button" id="open-usage"><span class="footer-symbol" aria-hidden="true">◔</span> Usage</button>
         <button type="button" class="sample-button" id="open-settings"><span class="footer-symbol" aria-hidden="true">⚙</span> Settings</button>
-        <div class="local-state"><span></span> Local workspace</div>
       </div>
     </aside>
+
+    <div class="pane-resizer" id="sidebar-resizer" role="separator" aria-label="Resize meetings panel" aria-orientation="vertical" tabindex="0"></div>
 
     <main class="main" aria-labelledby="meeting-title">
       <header class="meeting-header">
@@ -38,6 +41,7 @@
         <div class="meeting-actions" aria-label="Meeting actions">
           <button type="button" id="record-button" class="button button-primary" disabled><span class="record-dot" aria-hidden="true"></span><span id="record-label">Record</span></button>
           <button type="button" id="import-button" class="button button-outline" disabled><span class="action-symbol" aria-hidden="true">↑</span> Import audio</button>
+          <button type="button" id="cancel-import-button" class="button button-outline" hidden>Cancel import</button>
           <button type="button" id="export-button" class="button button-outline" disabled><span class="action-symbol" aria-hidden="true">↓</span> Export</button>
         </div>
         <div class="recording-warning" id="recording-warning" role="status" hidden>
@@ -77,6 +81,8 @@
       </section>
     </main>
 
+    <div class="pane-resizer" id="assistant-resizer" role="separator" aria-label="Resize AI panel" aria-orientation="vertical" tabindex="0"></div>
+
     <aside class="assistant" aria-labelledby="assistant-title">
       <header class="assistant-header">
         <span class="assistant-icon" aria-hidden="true">✦</span>
@@ -113,6 +119,58 @@
       <input id="new-name" name="title" maxlength="150" required autofocus placeholder="e.g. Weekly design review">
       <div class="dialog-actions"><button type="button" class="button button-outline" data-close="new-dialog">Cancel</button><button type="submit" class="button button-primary" id="create-meeting">Create meeting</button></div>
     </form>
+  </dialog>
+
+  <dialog id="meeting-menu-dialog" aria-labelledby="meeting-menu-title">
+    <div class="dialog-header"><h2 id="meeting-menu-title">Manage meeting</h2><button type="button" class="close-button" data-close="meeting-menu-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint" id="meeting-menu-name"></p>
+    <div class="meeting-menu-actions"><button type="button" class="button button-outline" id="rename-meeting">Rename</button><button type="button" class="button button-outline" id="move-meeting-group">Move to group</button><button type="button" class="button button-outline" id="pin-meeting">Pin</button><button type="button" class="button button-danger" id="trash-meeting">Move to Trash</button></div>
+  </dialog>
+
+  <dialog id="meeting-group-dialog" aria-labelledby="meeting-group-title">
+    <form id="meeting-group-form">
+      <div class="dialog-header"><h2 id="meeting-group-title">Move meeting</h2><button type="button" class="close-button" data-close="meeting-group-dialog" aria-label="Close">×</button></div>
+      <p class="dialog-hint" id="meeting-group-name"></p>
+      <label for="meeting-group-select">Group</label><select id="meeting-group-select"></select>
+      <p class="dialog-hint">Ungrouped meetings stay in the main list.</p>
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close="meeting-group-dialog">Cancel</button><button type="submit" class="button button-primary">Move meeting</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="group-dialog" aria-labelledby="group-dialog-title">
+    <form id="group-form">
+      <div class="dialog-header"><h2 id="group-dialog-title">New group</h2><button type="button" class="close-button" data-close="group-dialog" aria-label="Close">×</button></div>
+      <label for="group-name">Group name</label><input id="group-name" maxlength="80" required autocomplete="off" placeholder="e.g. Thesis research">
+      <p class="dialog-hint" id="group-dialog-hint">Groups only organize the sidebar. They do not move or duplicate your meeting data.</p>
+      <div class="dialog-actions"><button type="button" class="button button-danger" id="delete-group" hidden>Delete group</button><button type="button" class="button button-outline" data-close="group-dialog">Cancel</button><button type="submit" class="button button-primary" id="save-group">Create group</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="rename-meeting-dialog" aria-labelledby="rename-meeting-title">
+    <form id="rename-meeting-form">
+      <div class="dialog-header"><h2 id="rename-meeting-title">Rename meeting</h2><button type="button" class="close-button" data-close="rename-meeting-dialog" aria-label="Close">×</button></div>
+      <label for="rename-meeting-input">Meeting name</label><input id="rename-meeting-input" maxlength="200" required autocomplete="off">
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close="rename-meeting-dialog">Cancel</button><button type="submit" class="button button-primary">Save name</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="trash-meeting-dialog" aria-labelledby="trash-meeting-title">
+    <div class="dialog-header"><h2 id="trash-meeting-title">Move meeting to Trash?</h2><button type="button" class="close-button" data-close="trash-meeting-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint">The meeting, transcript, answers and summary stay on this computer and can be restored from Trash.</p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" data-close="trash-meeting-dialog">Cancel</button><button type="button" class="button button-danger" id="confirm-trash-meeting">Move to Trash</button></div>
+  </dialog>
+
+  <dialog id="trash-dialog" aria-labelledby="trash-title">
+    <div class="dialog-header"><h2 id="trash-title">Trash</h2><button type="button" class="close-button" data-close="trash-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint">Restoring returns a meeting and all of its local data to the meeting list.</p><div class="trash-list" id="trash-list"></div>
+    <div class="dialog-actions"><button type="button" class="button button-primary" data-close="trash-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="permanent-delete-dialog" aria-labelledby="permanent-delete-title">
+    <div class="dialog-header"><h2 id="permanent-delete-title">Delete permanently?</h2><button type="button" class="close-button" data-close="permanent-delete-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint">This permanently removes the meeting, transcript, answers and summary from this computer. This cannot be undone.</p>
+    <p class="delete-meeting-name" id="permanent-delete-name"></p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" data-close="permanent-delete-dialog">Cancel</button><button type="button" class="button button-danger" id="confirm-permanent-delete">Delete permanently</button></div>
   </dialog>
 
   <dialog id="record-dialog" aria-labelledby="record-title">
@@ -162,13 +220,21 @@
     <form id="model-form">
       <label for="model-preset">Provider</label>
       <select id="model-preset"></select>
-      <label for="model-name">Model</label>
-      <input id="model-name" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Model name the provider expects">
-      <label for="model-base-url">Base URL</label>
-      <input id="model-base-url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Leave empty for the provider's default address">
+      <label for="model-choice">Model</label>
+      <select id="model-choice"></select>
+      <div id="custom-model-row" hidden>
+        <label for="model-name">Custom model name</label>
+        <input id="model-name" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Model name the provider expects">
+      </div>
       <label for="api-key-input">API key</label>
       <input id="api-key-input" type="password" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Paste the provider key">
       <p class="dialog-hint" id="settings-key-status" role="status"></p>
+      <button type="button" class="advanced-toggle" id="toggle-endpoint">Advanced connection settings</button>
+      <div id="endpoint-settings" hidden>
+        <label for="model-base-url">Base URL <span id="endpoint-required"></span></label>
+        <input id="model-base-url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Leave empty for the provider's default address">
+        <p class="dialog-hint" id="endpoint-hint">Most providers use their default address. Change this only for a compatible gateway, proxy or local server.</p>
+      </div>
       <label class="consent" for="model-consent"><input id="model-consent" type="checkbox"> Send the meeting excerpts and approved files a question needs to this provider. Model answers need this.</label>
       <div class="setting-row">
         <label for="research-retries">Search again when an answer finds no evidence</label>
@@ -179,6 +245,16 @@
         <input id="tool-rounds" type="number" min="0" max="2" step="1" inputmode="numeric" aria-describedby="loop-hint">
       </div>
       <p class="dialog-hint" id="loop-hint">Up to 5 and up to 2. Each one can add a request to the model, so answers may take longer; 0 turns it off.</p>
+      <h3 class="settings-heading">Optional cost estimate</h3>
+      <p class="dialog-hint">Enter your provider's current USD rate per 1M tokens to estimate local spend. Leave both blank to keep cost unavailable.</p>
+      <div class="setting-row"><label for="input-cost-per-million">Input USD / 1M tokens</label><input id="input-cost-per-million" type="number" min="0" step="any" inputmode="decimal"></div>
+      <div class="setting-row"><label for="output-cost-per-million">Output USD / 1M tokens</label><input id="output-cost-per-million" type="number" min="0" step="any" inputmode="decimal"></div>
+      <h3 class="settings-heading">Speaker labels <span class="beta-label">Beta</span></h3>
+      <p class="dialog-hint">Optional and off by default. It labels anonymous voices in newly imported audio only; recordings stay responsive and are not sent to a service.</p>
+      <label class="consent" for="speaker-labels"><input id="speaker-labels" type="checkbox"> Label speakers in newly imported audio</label>
+      <p class="dialog-hint">When you import, choose the expected people speaking for that meeting. Auto-detect is available, but unreliable results are omitted rather than shown.</p>
+      <p class="dialog-hint" id="speaker-labels-status" role="status"></p>
+      <button type="button" class="button button-outline" id="download-speaker-labels">Download local speaker-label pack</button>
       <p class="dialog-hint" id="model-test-status" role="status"></p>
       <div class="dialog-actions"><button type="button" class="button button-outline" id="remove-key">Remove saved key</button><button type="button" class="button button-outline" id="test-model">Test connection</button><button type="submit" class="button button-primary" id="save-model">Save</button></div>
     </form>
@@ -190,6 +266,29 @@
       <button type="submit" class="button button-outline" id="add-preference">Add</button>
     </form>
     <div class="dialog-actions"><button type="button" class="button button-outline" data-close="settings-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="usage-dialog" aria-labelledby="usage-title">
+    <div class="dialog-header"><h2 id="usage-title">Local usage</h2><button type="button" class="close-button" data-close="usage-dialog" aria-label="Close">×</button></div>
+    <p class="dialog-hint" id="usage-scope"></p>
+    <div class="usage-grid" aria-live="polite">
+      <div class="usage-card"><span>Model calls</span><strong id="usage-requests">—</strong></div><div class="usage-card"><span>Success rate</span><strong id="usage-success-rate">—</strong></div>
+      <div class="usage-card"><span>Tokens</span><strong id="usage-tokens">—</strong></div><div class="usage-card"><span>Estimated cost</span><strong id="usage-cost">—</strong></div>
+      <div class="usage-card"><span>p50 response</span><strong id="usage-p50">—</strong></div><div class="usage-card"><span>p95 response</span><strong id="usage-p95">—</strong></div>
+    </div>
+    <p class="dialog-hint" id="usage-detail"></p><div class="usage-breakdown" id="usage-breakdown"></div><p class="dialog-hint" id="usage-limits"></p>
+    <div class="dialog-actions"><button type="button" class="button button-outline" id="refresh-usage">Refresh</button><button type="button" class="button button-primary" data-close="usage-dialog">Done</button></div>
+  </dialog>
+
+  <dialog id="transcript-edit-dialog" aria-labelledby="transcript-edit-title">
+    <form id="transcript-edit-form">
+      <div class="dialog-header"><h2 id="transcript-edit-title">Correct transcript</h2><button type="button" class="close-button" data-close="transcript-edit-dialog" aria-label="Close">×</button></div>
+      <p class="source-label" id="transcript-edit-time"></p>
+      <label for="transcript-edit-text">Transcript text</label>
+      <textarea id="transcript-edit-text" maxlength="16000" required spellcheck="true"></textarea>
+      <p class="dialog-hint">This saves a new revision with the same timestamp. New questions and summaries use it; earlier answers keep their original sources.</p>
+      <div class="dialog-actions"><button type="button" class="button button-outline" data-close="transcript-edit-dialog">Cancel</button><button type="submit" class="button button-primary">Save correction</button></div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden><span id="toast-text"></span><button type="button" id="dismiss-toast" class="close-button" aria-label="Dismiss message">×</button></div>

@@ -346,9 +346,9 @@ test('an answer shows its skill and can be rated, with a note for a negative rat
 test('a model is set up once in Settings: provider defaults, key cleared at once, hint goes away', async () => {
   const app = await application();
   const presets = [
-    { id: 'local', label: 'Local only (no model)', provider: 'demo', model: '', baseUrl: '' },
-    { id: 'deepseek', label: 'DeepSeek', provider: 'openai', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1' },
-    { id: 'custom', label: 'Other OpenAI-compatible', provider: 'openai', model: '', baseUrl: '' },
+    { id: 'local', label: 'Local only (no model)', provider: 'demo', model: '', baseUrl: '', models: [] },
+    { id: 'deepseek', label: 'DeepSeek', provider: 'openai', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-flash', 'deepseek-chat'] },
+    { id: 'custom', label: 'Other OpenAI-compatible', provider: 'openai', model: '', baseUrl: '', models: [] },
   ];
   const unset = {
     provider: 'demo', providerLabel: 'Local extractive', model: '', baseUrl: '', sendEvidence: false, preset: 'local',
@@ -378,11 +378,23 @@ test('a model is set up once in Settings: provider defaults, key cleared at once
   const select = app.nodes.get('model-preset');
   select.value = 'deepseek';
   select.dispatch('change');
-  assert.equal(app.nodes.get('model-name').value, 'deepseek-flash');
+  assert.equal(app.nodes.get('model-choice').value, 'deepseek-flash');
+  assert.equal(app.nodes.get('custom-model-row').hidden, true);
+  assert.equal(app.nodes.get('model-name').value, '');
   assert.equal(app.nodes.get('model-base-url').value, 'https://api.deepseek.com/v1');
   assert.equal(app.nodes.get('model-name').disabled, false);
   assert.equal(app.nodes.get('model-consent').checked, false);
   assert.match(app.nodes.get('settings-key-status').textContent, /kept per provider and never reused/);
+
+  // A custom OpenAI-compatible provider needs an endpoint, so it stays visible
+  // without a redundant hide/show toggle.
+  select.value = 'custom';
+  select.dispatch('change');
+  assert.equal(app.nodes.get('toggle-endpoint').hidden, true);
+  assert.equal(app.nodes.get('endpoint-settings').hidden, false);
+  assert.equal(app.nodes.get('endpoint-required').textContent, '(required)');
+  select.value = 'deepseek';
+  select.dispatch('change');
 
   app.responses.set('saveModelSettings', ready);
   app.responses.set('meeting', withSegments());
@@ -399,7 +411,7 @@ test('a model is set up once in Settings: provider defaults, key cleared at once
   await flush();
   assert.deepEqual(plain(app.requests.find((request) => request.action === 'saveModelSettings').payload), {
     preset: 'deepseek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', sendEvidence: true,
-    researchRetries: 5, toolRounds: 2, key: 'sk-test-typed-in-the-dialog',
+    researchRetries: 5, toolRounds: 2, speakerLabels: false, key: 'sk-test-typed-in-the-dialog',
   });
   assert.match(app.nodes.get('settings-provider').textContent, /Ready\. Questions use deepseek-flash/);
   assert.match(app.nodes.get('settings-key-status').textContent, /A key for api\.deepseek\.com is saved/);
@@ -443,4 +455,52 @@ test('suggestions are requested on demand and a suggested preference can be save
   assert.deepEqual(plain(app.requests.find((request) => request.action === 'preferences').payload),
     { action: 'add', value: 'Keep answers brief.' });
   assert.equal(save.disabled, true);
+});
+
+test('a transcript correction sends the selected segment and marks older answers', async () => {
+  const app = await application();
+  const original = detail(false, null, { segments: [{ id: 7, text: 'SQLite is local.', startMs: 12_000, endMs: 15_000 }] });
+  const corrected = detail(false, null, { segments: [{ id: 8, text: 'SQLite is preferred for deployment simplicity.', startMs: 12_000, endMs: 15_000 }] });
+  app.install(original);
+  const edit = app.nodes.get('transcript-list').querySelectorAll('button')[0];
+  edit.dispatch('click');
+  assert.equal(app.nodes.get('transcript-edit-dialog').open, true);
+  assert.equal(app.nodes.get('transcript-edit-text').value, 'SQLite is local.');
+  assert.match(app.nodes.get('transcript-edit-time').textContent, /00:12/);
+
+  app.responses.set('correctTranscript', corrected);
+  app.nodes.get('transcript-edit-text').value = ' SQLite is preferred for deployment simplicity. ';
+  app.nodes.get('transcript-edit-form').dispatch('submit');
+  await flush();
+  const request = app.requests.find((item) => item.action === 'correctTranscript');
+  assert.deepEqual(JSON.parse(JSON.stringify(request.payload)), {
+    meetingId: 'm', segmentId: 7, text: 'SQLite is preferred for deployment simplicity.',
+  });
+  assert.match(app.nodes.get('transcript-list').textContent, /deployment simplicity/);
+  assert.match(app.nodes.get('toast-text').textContent, /Transcript corrected/);
+
+  app.responses.set('questionHistory', { turns: [{
+    id: 'old-snapshot', question: 'Why SQLite?', transcriptChanged: true,
+    answer: { text: 'SQLite is local.', citations: [] },
+  }] });
+  await app.evaluate('refreshQuestions("m")');
+  assert.match(app.nodes.get('conversation').textContent, /Transcript updated after this answer/);
+});
+
+test('usage panel shows aggregate-only model metrics from the local bridge', async () => {
+  const app = await application();
+  app.responses.set('usage', {
+    scope: 'This computer only.',
+    requests: { requests: 3, succeeded: 2, failed: 1, successRate: 66.7, inputTokens: 30, outputTokens: 10,
+                tokenMeasurements: 2, estimatedCostUsd: 0.00005, p50LatencyMs: 200, p95LatencyMs: 300 },
+    byModel: [{ configuration: 'openai / demo-model', requests: 3, successRate: 66.7, p95LatencyMs: 300 }],
+    limits: 'Usage is aggregate only.',
+  });
+  app.nodes.get('open-usage').dispatch('click');
+  await flush();
+  assert.equal(app.nodes.get('usage-dialog').open, true);
+  assert.equal(app.nodes.get('usage-requests').textContent, '3');
+  assert.match(app.nodes.get('usage-tokens').textContent, /30 in/);
+  assert.match(app.nodes.get('usage-breakdown').textContent, /demo-model/);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.find((request) => request.action === 'usage').payload)), {});
 });

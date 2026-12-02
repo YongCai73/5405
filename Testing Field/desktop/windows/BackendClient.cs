@@ -75,6 +75,16 @@ internal sealed class BackendClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Immediately terminate an interruptible long-running backend operation.</summary>
+    public async Task AbortAsync()
+    {
+        var running = process;
+        if (running is null || running.HasExited) return;
+        try { running.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { return; }
+        await running.WaitForExitAsync();
+    }
+
     private async Task ReadRepliesAsync(StreamReader output, CancellationToken token)
     {
         try

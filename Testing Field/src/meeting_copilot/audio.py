@@ -1,13 +1,17 @@
 """Upstream capture/ASR with independent bounded chunk and ingestion queues."""
 import asyncio
+import hashlib
 import os
 import queue
+import shutil
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
 import wave
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from local_meeting_ai.adapters.audio_capture.factory import create_audio_capture_backend
 from local_meeting_ai.infrastructure.storage import MeetingStorage
@@ -73,6 +77,230 @@ class Pipeline:
 MAX_TERMS=60
 MAX_PROMPT_CHARS=600
 
+# The pack comes from Sherpa-ONNX's own GitHub releases.  It contains the MIT
+# licensed pyannote segmentation export and the Apache-2.0 3D-Speaker embedding
+# model.  The engine itself is installed with the normal audio dependency; the
+# approximately 45 MB model pack remains opt-in and private to this workspace.
+SPEAKER_PACK_VERSION = 'sherpa-pyannote-3d-speaker-v1'
+SPEAKER_SEGMENTATION_URL = ('https://github.com/k2-fsa/sherpa-onnx/releases/download/'
+                            'speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2')
+SPEAKER_EMBEDDING_URL = ('https://github.com/k2-fsa/sherpa-onnx/releases/download/'
+                         'speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx')
+# Pinned to the official speaker-recognition release asset published in November 2026.
+SPEAKER_EMBEDDING_SHA256 = 'f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498'
+SPEAKER_DOWNLOAD_LIMIT = 90 * 1024 * 1024
+
+
+class SpeakerLabelError(RuntimeError):
+    """An actionable failure from the optional, offline speaker-label feature."""
+
+
+def _speaker_pack(root):
+    return Path(root) / 'models' / 'speaker-labels'
+
+
+def speaker_label_status(root):
+    """Status for the optional local diarization pack; never downloads anything."""
+    pack = _speaker_pack(root)
+    segmentation = pack / 'segmentation.onnx'
+    embedding = pack / 'embedding.onnx'
+    installed = (segmentation.is_file() and segmentation.stat().st_size > 1_000_000
+                 and embedding.is_file() and embedding.stat().st_size > 30_000_000
+                 and (pack / 'LICENSE-pyannote.txt').is_file()
+                 and (pack / 'ATTRIBUTION.txt').is_file())
+    return {'installed': installed, 'version': SPEAKER_PACK_VERSION,
+            'directory': str(pack), 'downloadBytes': 46_000_000}
+
+
+def _download_file(url, destination):
+    """Download a bounded HTTPS release asset atomically to a private model pack."""
+    from urllib.request import Request, urlopen
+
+    temporary = destination.with_name(destination.name + '.part')
+    written = 0
+    try:
+        request = Request(url, headers={'User-Agent': 'Meeting-Copilot/0.3'})
+        with urlopen(request, timeout=45) as response, temporary.open('wb') as output:
+            length = response.headers.get('Content-Length')
+            if length and (not length.isdigit() or int(length) > SPEAKER_DOWNLOAD_LIMIT):
+                raise SpeakerLabelError('The speaker-label model download is unexpectedly large.')
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                written += len(block)
+                if written > SPEAKER_DOWNLOAD_LIMIT:
+                    raise SpeakerLabelError('The speaker-label model download is unexpectedly large.')
+                output.write(block)
+        if written == 0:
+            raise SpeakerLabelError('The speaker-label model download was empty.')
+        os.replace(temporary, destination)
+    except SpeakerLabelError:
+        raise
+    except OSError as exc:
+        raise SpeakerLabelError('Could not download the local speaker-label model pack. Check the connection and try again.') from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _extract_segmentation(archive, destination):
+    """Copy only the expected model and license out of Sherpa's tarball."""
+    with tarfile.open(archive, mode='r:bz2') as source:
+        model = next((item for item in source.getmembers() if item.name.endswith('/model.onnx') and item.isfile()), None)
+        license_file = next((item for item in source.getmembers() if item.name.endswith('/LICENSE') and item.isfile()), None)
+        if model is None or license_file is None or model.size < 1_000_000:
+            raise SpeakerLabelError('The downloaded speaker-label pack is missing its model or license.')
+        for item, name in ((model, 'segmentation.onnx'), (license_file, 'LICENSE-pyannote.txt')):
+            content = source.extractfile(item)
+            if content is None:
+                raise SpeakerLabelError('The downloaded speaker-label pack could not be read.')
+            with content, (destination / name).open('wb') as output:
+                shutil.copyfileobj(content, output, length=1024 * 1024)
+
+
+def download_speaker_label_pack(root):
+    """Install the opt-in local diarization models without an account or API key."""
+    root = Path(root)
+    status = speaker_label_status(root)
+    if status['installed']:
+        return status
+    pack = _speaker_pack(root)
+    pack.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix='speaker-labels-', dir=pack.parent))
+    try:
+        archive = temporary / 'segmentation.tar.bz2'
+        _download_file(SPEAKER_SEGMENTATION_URL, archive)
+        _extract_segmentation(archive, temporary)
+        embedding = temporary / 'embedding.onnx'
+        _download_file(SPEAKER_EMBEDDING_URL, embedding)
+        digest = hashlib.sha256(embedding.read_bytes()).hexdigest()
+        if digest != SPEAKER_EMBEDDING_SHA256:
+            raise SpeakerLabelError('The speaker-label embedding model did not pass its integrity check.')
+        (temporary / 'ATTRIBUTION.txt').write_text(
+            'Speaker labels use Sherpa-ONNX with pyannote/segmentation-3.0 (MIT) and '
+            '3D-Speaker ERes2Net (Apache-2.0). Downloaded from the official Sherpa-ONNX '\
+            'GitHub releases. See LICENSE-pyannote.txt and the application repository licenses.\n',
+            encoding='utf-8',
+        )
+        if pack.exists():
+            shutil.rmtree(pack)
+        os.replace(temporary, pack)
+    except SpeakerLabelError:
+        raise
+    except (OSError, tarfile.TarError) as exc:
+        raise SpeakerLabelError('Could not prepare the local speaker-label model pack. Try downloading it again.') from exc
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary, ignore_errors=True)
+    return speaker_label_status(root)
+
+
+def _speaker_audio(path):
+    """Decode an imported media file to the diarizer's required mono 16 kHz samples."""
+    import av
+    import numpy as np
+
+    container = None
+    try:
+        container = av.open(str(path))
+        stream = next(item for item in container.streams if item.type == 'audio')
+        resampler = av.audio.resampler.AudioResampler(format='fltp', layout='mono', rate=16_000)
+        chunks = []
+        for frame in container.decode(stream):
+            # Some AAC/MP4 streams return no output for a decoder frame while
+            # the resampler buffers it.  Treat that as an empty batch instead
+            # of failing the whole import.
+            for converted in resampler.resample(frame) or ():
+                chunks.append(np.asarray(converted.to_ndarray(), dtype=np.float32).reshape(-1))
+        for converted in resampler.resample(None) or ():
+            chunks.append(np.asarray(converted.to_ndarray(), dtype=np.float32).reshape(-1))
+    except (OSError, StopIteration, av.FFmpegError, TypeError, ValueError) as exc:
+        raise SpeakerLabelError(
+            'Could not prepare this file for speaker labels. Turn speaker labels off to import the transcript normally, '
+            'or use an MP3/WAV copy of the audio.'
+        ) from exc
+    finally:
+        if container is not None:
+            container.close()
+    if not chunks:
+        raise SpeakerLabelError('No audio was found for speaker labels. Turn speaker labels off to import the transcript normally.')
+    # Native ONNX expects a contiguous finite float32 vector. Video decoders can
+    # occasionally yield non-contiguous buffers or samples outside that range.
+    return np.ascontiguousarray(np.nan_to_num(np.concatenate(chunks), nan=0.0, posinf=1.0, neginf=-1.0), dtype=np.float32)
+
+
+MAX_AUTO_SPEAKERS = 12
+
+
+def diarize_audio(path, root, *, expected_speakers=0):
+    """Return anonymous speaker time ranges for an imported file, processed locally."""
+    # A developer may launch the desktop host with a different Python than the
+    # project venv.  Keep this optional add-on from failing the whole import in
+    # that situation; bridge.py will preserve the completed transcript and show
+    # the user a speaker-label warning instead.
+    try:
+        import sherpa_onnx
+    except ModuleNotFoundError as exc:
+        raise SpeakerLabelError(
+            'The local speaker-label engine is unavailable in this app environment. '
+            'Open the app with desktop\\launch.cmd run, then try again.'
+        ) from exc
+
+    if type(expected_speakers) is not int or not 0 <= expected_speakers <= 8:
+        raise SpeakerLabelError('Choose an expected speaker count from 0 to 8.')
+    status = speaker_label_status(root)
+    if not status['installed']:
+        raise SpeakerLabelError('Download the local speaker-label pack in Settings before importing with labels.')
+    pack = _speaker_pack(root)
+    config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+                model=str(pack / 'segmentation.onnx'), window_shift_ratio=0.1,
+            ),
+        ),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(pack / 'embedding.onnx')),
+        # Sherpa ignores the threshold for a positive count. This is the
+        # documented, deterministic route when a small meeting's participant
+        # count is known; automatic threshold clustering remains available.
+        clustering=sherpa_onnx.FastClusteringConfig(
+            num_clusters=expected_speakers if expected_speakers else -1, threshold=0.5,
+        ),
+        min_duration_on=0.3, min_duration_off=0.5,
+    )
+    if not config.validate():
+        raise SpeakerLabelError('The local speaker-label model pack is incomplete. Download it again in Settings.')
+    try:
+        diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
+        rows = diarizer.process(_speaker_audio(path)).sort_by_start_time()
+    except SpeakerLabelError:
+        raise
+    except Exception as exc:
+        raise SpeakerLabelError(
+            'Could not identify speakers in this file. Turn speaker labels off to import the transcript normally, '
+            'or use an MP3/WAV copy of the audio.'
+        ) from exc
+    ranges = [(max(0, round(row.start * 1000)), max(0, round(row.end * 1000)), int(row.speaker)) for row in rows]
+    detected = len({speaker for _, _, speaker in ranges})
+    if not expected_speakers and detected > MAX_AUTO_SPEAKERS:
+        raise SpeakerLabelError(
+            f'Automatic speaker detection split this recording into {detected} voices, so labels were omitted. '
+            'Choose the expected participant count in Settings and import again if you need speaker labels.'
+        )
+    return ranges
+
+
+def speaker_for_segment(segment, speaker_ranges):
+    """Assign the dominant anonymous voice to one readable ASR segment."""
+    overlap = {}
+    for start, end, speaker in speaker_ranges:
+        duration = max(0, min(segment.end_ms, end) - max(segment.start_ms, start))
+        if duration:
+            overlap[speaker] = overlap.get(speaker, 0) + duration
+    if not overlap:
+        return None
+    speaker = max(overlap, key=overlap.get)
+    return f'Speaker {speaker + 1}'
+
 def glossary_prompt(terms):
     """Turn a list of technical terms into a Whisper prompt, e.g. 'Glossary: SQLite, Kafka.'
 
@@ -120,6 +348,84 @@ def junk_reason(segment):
     no_speech=md.get('no_speech_prob');logprob=md.get('avg_logprob')
     if no_speech is not None and logprob is not None and no_speech>0.6 and logprob<-1.0:return 'no_speech'
     return None
+
+
+@dataclass(frozen=True)
+class SentenceSegment:
+    """A readable transcript span while preserving its audio bounds."""
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+def word_fragments(segments):
+    """Yield word-level timestamped fragments when Whisper exposes them.
+
+    Feeding words rather than Whisper's coarse decoding windows into
+    ``sentence_segments`` means a single long ASR window can still split at a
+    sentence end, a pause, or the readable-size guardrail.
+    """
+    for segment in segments:
+        metadata = getattr(segment, 'metadata', None) or {}
+        words = metadata.get('words') if isinstance(metadata, dict) else None
+        parsed_words = []
+        for word in words or ():
+            text = ' '.join(str(word.get('word', '')).split()) if isinstance(word, dict) else ''
+            start = word.get('start') if isinstance(word, dict) else None
+            end = word.get('end') if isinstance(word, dict) else None
+            if not text or not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+                parsed_words = []
+                break
+            start_ms = max(0, round(start * 1000))
+            end_ms = max(start_ms, round(end * 1000))
+            parsed_words.append((text, start_ms, end_ms))
+        if parsed_words:
+            for text, start_ms, end_ms in parsed_words:
+                yield SentenceSegment(text, start_ms, end_ms)
+        else:
+            start_ms = int(getattr(segment, 'start_ms'))
+            end_ms = int(getattr(segment, 'end_ms'))
+            yield SentenceSegment(
+                ' '.join(str(getattr(segment, 'text', '') or '').split()), start_ms, end_ms,
+            )
+
+
+def sentence_segments(segments, *, pause_ms=1200, max_chars=240, max_duration_ms=12000):
+    """Merge adjacent ASR fragments into sentence-sized transcript rows.
+
+    Whisper's timestamps describe acoustic decoding boundaries, not grammar.  This
+    deliberately uses only its text, punctuation and timing: it never asks a model
+    to rewrite speech, and the resulting row still points at the full original
+    audio range.  A long pause, a terminal punctuation mark, or a size cap ends a
+    row so one missing full stop cannot create an unmanageably large citation.
+    """
+    import re
+
+    parts = []
+    start = end = None
+    for segment in segments:
+        text = ' '.join(str(getattr(segment, 'text', '') or '').split())
+        if not text:
+            continue
+        item_start = int(getattr(segment, 'start_ms'))
+        item_end = int(getattr(segment, 'end_ms'))
+        would_exceed_duration = parts and item_end - start > max_duration_ms
+        would_exceed_length = parts and len(' '.join([*parts, text])) > max_chars
+        if parts and (item_start - end > pause_ms or would_exceed_duration or would_exceed_length):
+            yield SentenceSegment(' '.join(parts), start, end)
+            parts = []
+            start = end = None
+        if start is None:
+            start = item_start
+        end = max(end if end is not None else item_end, item_end)
+        parts.append(text)
+        terminal = bool(re.search(r'[.!?。！？]["\'\)\]]*$', text))
+        if terminal:
+            yield SentenceSegment(' '.join(parts), start, end)
+            parts = []
+            start = end = None
+    if parts:
+        yield SentenceSegment(' '.join(parts), start, end)
 
 class LocalASR:
     def __init__(self,root,model='tiny.en',allow_download=False,terms=()):
@@ -278,7 +584,10 @@ def listen(store,user,meeting,root,source,seconds,consent,model='tiny.en',downlo
         return _latency_summary(values)
     def transcribe(item):
         nonlocal seq
-        for s in asr.transcribe(item['path']):
+        # The capture cutter chooses a pause or a bounded audio window. Within
+        # that window, turn Whisper's decoder fragments into readable sentences
+        # so a missing full stop cannot become one large transcript paragraph.
+        for s in sentence_segments(word_fragments(asr.transcribe(item['path']))):
             seq+=1;yield {'event_id':stream+str(seq),'stream':stream,'seq':seq,'segment_id':stream+str(seq),'revision':1,'start_ms':item['start_ms']+s.start_ms,'end_ms':item['start_ms']+s.end_ms,'text':s.text,'final':True}
     def flush(final=False):
         nonlocal pcm,chunk_start,silent_skipped,quiet_sent

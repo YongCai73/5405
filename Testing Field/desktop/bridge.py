@@ -41,12 +41,15 @@ PROVIDER_MESSAGES = {
 # Choices offered in Settings. The DeepSeek values are the ones recorded in
 # results/live-deepseek-validation-2026-11-27.md; the others are starting points to edit.
 MODEL_PRESETS = (
-    {'id': 'local', 'label': 'Local only (no model)', 'provider': 'demo', 'model': '', 'baseUrl': ''},
+    {'id': 'local', 'label': 'Local only (no model)', 'provider': 'demo', 'model': '', 'baseUrl': '', 'models': ()},
     {'id': 'deepseek', 'label': 'DeepSeek', 'provider': 'openai', 'model': 'deepseek-flash',
-     'baseUrl': 'https://api.deepseek.com/v1'},
-    {'id': 'openai', 'label': 'OpenAI', 'provider': 'openai', 'model': '', 'baseUrl': ''},
-    {'id': 'anthropic', 'label': 'Anthropic', 'provider': 'anthropic', 'model': 'claude-fable-5-2', 'baseUrl': ''},
-    {'id': 'custom', 'label': 'Other OpenAI-compatible', 'provider': 'openai', 'model': '', 'baseUrl': ''},
+     'baseUrl': 'https://api.deepseek.com/v1',
+     'models': ('deepseek-flash', 'deepseek-chat', 'deepseek-reasoner')},
+    {'id': 'openai', 'label': 'OpenAI', 'provider': 'openai', 'model': 'gpt-6.1-sol', 'baseUrl': '',
+     'models': ('gpt-5.6', 'gpt-5.6-mini', 'gpt-5.6-nano', 'gpt-6.1', 'gpt-6.1-mini', 'gpt-6.1-sol')},
+    {'id': 'anthropic', 'label': 'Anthropic', 'provider': 'anthropic', 'model': 'claude-sonnet-4-6', 'baseUrl': '',
+     'models': ('claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-opus-4-6')},
+    {'id': 'custom', 'label': 'Other OpenAI-compatible', 'provider': 'openai', 'model': '', 'baseUrl': '', 'models': ()},
 )
 SUGGESTION_ACTIONS = {
     'preference': 'Save it as a wording preference.',
@@ -366,9 +369,9 @@ class DesktopBridge:
                 content TEXT NOT NULL
             )''')
         self.trace = Trace(self.root / 'traces.jsonl')
-        self.assistant = Assistant(self.store, self.principal, Provider(config), self.trace)
+        self.assistant = Assistant(self.store, self.principal, Provider(config, self.trace), self.trace)
         self.local_assistant = self.assistant if config.provider == 'demo' else Assistant(
-            self.store, self.principal, Provider(Config()), self.trace,
+            self.store, self.principal, Provider(Config(), self.trace), self.trace,
         )
         self.workers = Workers(self.assistant)
         self.live_summaries = None
@@ -419,10 +422,20 @@ class DesktopBridge:
             'demo': self.demo,
             'create': self.create,
             'meeting': self.meeting,
+            'renameMeeting': self.rename_meeting,
+            'pinMeeting': self.pin_meeting,
+            'trashMeeting': self.trash_meeting,
+            'restoreMeeting': self.restore_meeting,
+            'deleteMeeting': self.delete_meeting,
+            'createGroup': self.create_group,
+            'renameGroup': self.rename_group,
+            'deleteGroup': self.delete_group,
+            'assignMeetingGroup': self.assign_meeting_group,
             'ask': self.ask,
             'beginQuestion': self.begin_question,
             'resumeQuestion': self.resume_question,
             'questionHistory': self.question_history,
+            'correctTranscript': self.correct_transcript,
             'summary': self.summary,
             'export': self.export,
             'importAudio': self.import_audio,
@@ -435,8 +448,10 @@ class DesktopBridge:
             'suggest': self.suggest,
             'settings': self.settings,
             'saveModelSettings': self.save_model_settings,
+            'downloadSpeakerLabels': self.download_speaker_labels,
             'testModel': self.test_model,
             'deleteApiKey': self.delete_api_key,
+            'usage': self.usage,
         }
         if not isinstance(action, str) or action not in handlers:
             raise DesktopError('Unknown desktop action.')
@@ -445,19 +460,19 @@ class DesktopBridge:
         except QueueFull:
             raise DesktopError('The question queue is full. Wait for an answer before trying again.') from None
 
-    def _meetings(self):
-        with self.store.read() as db:
-            rows = db.execute(
-                'SELECT m.id, m.title FROM meetings m JOIN acl a ON m.id=a.meeting '
-                'WHERE a.user=? ORDER BY m.rowid DESC', (self.principal,),
-            )
-            return [self._meeting_header(dict(row)) for row in rows]
+    def _meetings(self, *, trashed=False):
+        return [self._meeting_header(row) for row in self.store.list_meetings(self.principal, trashed=trashed)]
+
+    def _groups(self):
+        return self.store.list_groups(self.principal)
 
     def _meeting_header(self, row):
         sample = row['id'] == self.sample_id
         title = 'Atlas technical design' if sample else row['title']
         return {
             'id': row['id'], 'title': title, 'mode': 'sample' if sample else 'local',
+            'pinned': bool(row.get('pinned', False)),
+            'groupId': row.get('group_id'),
             **self._answer_mode(row['id']),
         }
 
@@ -489,12 +504,13 @@ class DesktopBridge:
         with self.store.read() as db:
             self.store._check(self.principal, meeting)
             rows = db.execute(
-                "SELECT e.id, e.text, e.start_ms, e.end_ms FROM evidence e WHERE e.meeting=? AND e.kind='segment' "
+                "SELECT e.id, e.text, e.start_ms, e.end_ms, e.speaker FROM evidence e WHERE e.meeting=? AND e.kind='segment' "
                 "AND e.revision=(SELECT MAX(v.revision) FROM evidence v WHERE v.meeting=e.meeting "
                 "AND v.kind=e.kind AND v.logical=e.logical) ORDER BY e.start_ms, e.id",
                 (meeting,),
             )
-            return [{'id': row['id'], 'text': row['text'], 'startMs': row['start_ms'], 'endMs': row['end_ms']}
+            return [{'id': row['id'], 'text': row['text'], 'startMs': row['start_ms'], 'endMs': row['end_ms'],
+                     'speaker': row['speaker']}
                     for row in rows]
 
     def _offset(self, meeting):
@@ -559,7 +575,7 @@ class DesktopBridge:
             row = self.store.metadata(self.principal, meeting)
             segments = self._current_segments(meeting)
             minutes = None if recording else self._saved_minutes(meeting, [row['id'] for row in segments])
-            summary = minutes or self._latest_live_summary(meeting)
+            summary = minutes or self._latest_live_summary(meeting, [row['id'] for row in segments])
         detail = {
             **self._meeting_header(row),
             'segments': segments,
@@ -577,13 +593,19 @@ class DesktopBridge:
         return detail
 
     def _selection(self, meeting):
-        return {'meetings': self._meetings(), 'meeting': self._detail(meeting)}
+        return {
+            'meetings': self._meetings(), 'groups': self._groups(),
+            'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meeting),
+        }
 
     def bootstrap(self, _payload):
         meetings = self._meetings()
         if not meetings:
             return self.demo({})
-        return {'meetings': meetings, 'meeting': self._detail(meetings[0]['id'])}
+        return {
+            'meetings': meetings, 'groups': self._groups(),
+            'trashedMeetings': self._meetings(trashed=True), 'meeting': self._detail(meetings[0]['id']),
+        }
 
     def demo(self, _payload):
         from meeting_copilot.replay import seed
@@ -601,6 +623,76 @@ class DesktopBridge:
 
     def meeting(self, payload):
         return self._detail(required_text(payload, 'meetingId', 80))
+
+    def rename_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be renamed.')
+        self.store.rename(self.principal, meeting, required_text(payload, 'title', 200))
+        return self._selection(meeting)
+
+    def pin_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        pinned = payload.get('pinned')
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be pinned.')
+        if type(pinned) is not bool: raise DesktopError('Choose whether the meeting is pinned.')
+        self.store.pin(self.principal, meeting, pinned)
+        return self._selection(meeting)
+
+    def trash_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id: raise DesktopError('The sample meeting cannot be moved to Trash.')
+        capture = self._current_capture()
+        if capture and capture.meeting == meeting:
+            raise DesktopError('Stop recording before moving a meeting to Trash.')
+        self.store.trash(self.principal, meeting)
+        remaining = self._meetings()
+        return self.demo({}) if not remaining else self._selection(remaining[0]['id'])
+
+    def restore_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        self.store.restore(self.principal, meeting)
+        return self._selection(meeting)
+
+    def delete_meeting(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id:
+            raise DesktopError('The sample meeting cannot be permanently deleted.')
+        capture = self._current_capture()
+        if capture and capture.meeting == meeting:
+            raise DesktopError('Stop recording before permanently deleting a meeting.')
+        row = self.store.metadata(self.principal, meeting)
+        if row.get('trashed_at') is None:
+            raise DesktopError('Move the meeting to Trash before permanently deleting it.')
+        self.store.cleanup(self.principal, meeting)
+        remaining = self._meetings()
+        return self.demo({}) if not remaining else self._selection(remaining[0]['id'])
+
+    def _grouping(self):
+        return {'meetings': self._meetings(), 'groups': self._groups()}
+
+    def create_group(self, payload):
+        self.store.create_group(self.principal, uuid.uuid4().hex, required_text(payload, 'title', 80))
+        return self._grouping()
+
+    def rename_group(self, payload):
+        self.store.rename_group(
+            self.principal, required_text(payload, 'groupId', 80), required_text(payload, 'title', 80),
+        )
+        return self._grouping()
+
+    def delete_group(self, payload):
+        self.store.delete_group(self.principal, required_text(payload, 'groupId', 80))
+        return self._grouping()
+
+    def assign_meeting_group(self, payload):
+        meeting = required_text(payload, 'meetingId', 80)
+        if meeting == self.sample_id:
+            raise DesktopError('The sample meeting cannot be moved into a group.')
+        group = payload.get('groupId')
+        if group is not None:
+            group = required_text(payload, 'groupId', 80)
+        self.store.assign_group(self.principal, meeting, group)
+        return self._selection(meeting)
 
     def _assistant_for(self, meeting):
         return self.local_assistant if meeting == self.sample_id and self._sample_is_local() else self.assistant
@@ -740,6 +832,8 @@ class DesktopBridge:
         # Keys are kept per destination host, so another provider's key is never offered here.
         host = credentials.scope_for(config)
         saved = bool(host and credentials.stored_key(name, host))
+        from meeting_copilot.audio import speaker_label_status
+
         return {
             'provider': config.provider, 'providerLabel': PROVIDER_LABELS[config.provider],
             'model': '' if local else config.model, 'baseUrl': config.base_url or '',
@@ -749,6 +843,10 @@ class DesktopBridge:
             # How far the assistant may go on its own before answering.
             'researchRetries': config.research_retries, 'researchRetriesLimit': 5,
             'toolRounds': config.tool_rounds, 'toolRoundsLimit': 2,
+            'inputCostPerMillion': config.input_cost_per_million,
+            'outputCostPerMillion': config.output_cost_per_million,
+            'speakerLabels': config.speaker_labels,
+            'speakerPack': speaker_label_status(self.root),
             # True once questions about a real meeting will reach the model.
             'ready': not local and config.send_evidence and (in_environment or saved),
         }
@@ -780,7 +878,15 @@ class DesktopBridge:
         capture = self._current_capture()
         if capture or self.questions.pending:
             raise DesktopError('Wait for the recording and any running answer to finish before changing the model.')
+        speaker_labels = payload.get('speakerLabels', self.config.speaker_labels)
+        if type(speaker_labels) is not bool:
+            raise DesktopError('Choose a valid speaker-label setting.')
+        if speaker_labels:
+            from meeting_copilot.audio import speaker_label_status
+            if not speaker_label_status(self.root)['installed']:
+                raise DesktopError('Download the local speaker-label pack in Settings before enabling speaker labels.')
         values = {name: getattr(self.config, name) for name in Config.__dataclass_fields__ if not name.startswith('_')}
+        values['speaker_labels'] = speaker_labels
         if preset['id'] == 'local':
             defaults = Config()
             values.update(provider='demo', model=defaults.model, base_url=None, send_evidence=False)
@@ -808,6 +914,16 @@ class DesktopBridge:
                     if type(chosen) is not int or not 0 <= chosen <= limit:
                         raise DesktopError(f'Choose a whole number from 0 to {limit}.')
                     values[name] = chosen
+            pricing = payload.get('pricing')
+            if pricing is not None:
+                if not isinstance(pricing, dict):
+                    raise DesktopError('Enter valid optional token prices.')
+                for field, name in (('inputCostPerMillion', 'input_cost_per_million'),
+                                    ('outputCostPerMillion', 'output_cost_per_million')):
+                    price = pricing.get(field)
+                    if price is not None and (type(price) not in (int, float) or not math.isfinite(price) or price < 0):
+                        raise DesktopError('Token prices must be nonnegative numbers.')
+                    values[name] = price
             # The shipped defaults (20 s, 800 tokens) suit the local mode, not a hosted model.
             values['timeout_seconds'] = max(values['timeout_seconds'], 120)
             values['max_tokens'] = max(values['max_tokens'], 4096)
@@ -842,12 +958,23 @@ class DesktopBridge:
             # A key saved by an earlier version carried no host and is never read; do not leave it behind.
             credentials.delete_key(config.api_key_env)
         self.config = config
-        self.assistant = Assistant(self.store, self.principal, Provider(config), self.trace)
+        self.assistant = Assistant(self.store, self.principal, Provider(config, self.trace), self.trace)
         self.local_assistant = self.assistant if config.provider == 'demo' else Assistant(
-            self.store, self.principal, Provider(Config()), self.trace,
+            self.store, self.principal, Provider(Config(), self.trace), self.trace,
         )
         self.workers.a = self.assistant
         self._warm_up()
+        return self.settings({})
+
+    def download_speaker_labels(self, _payload):
+        from meeting_copilot.audio import SpeakerLabelError, download_speaker_label_pack
+
+        if self._current_capture():
+            raise DesktopError('Stop recording before downloading the local speaker-label pack.')
+        try:
+            download_speaker_label_pack(self.root)
+        except SpeakerLabelError as exc:
+            raise DesktopError(str(exc)) from None
         return self.settings({})
 
     def test_model(self, _payload):
@@ -860,8 +987,14 @@ class DesktopBridge:
             raise DesktopError('Choose a provider and save it first.')
         probe = dataclasses.replace(self.config, send_evidence=True, max_tokens=32, streaming=False, tool_rounds=0,
                                     timeout_seconds=min(self.config.timeout_seconds, 30))
-        asyncio.run(Provider(probe).chat([{'role': 'user', 'content': 'Reply with the single word OK.'}]))
+        asyncio.run(Provider(probe, self.trace).chat([{'role': 'user', 'content': 'Reply with the single word OK.'}]))
         return {'ok': True, 'model': self.config.model}
+
+    def usage(self, _payload):
+        """Aggregated local model-call metadata for the desktop observability panel."""
+        from meeting_copilot.usage import usage_report
+
+        return usage_report(self.trace)
 
     def delete_api_key(self, _payload):
         from meeting_copilot import credentials
@@ -876,11 +1009,15 @@ class DesktopBridge:
         meeting = required_text(payload, 'meetingId', 80)
         turns = self.questions.history(meeting)
         ratings = self._ratings(meeting) if turns else {}
+        current_transcript = {row['id'] for row in self._current_segments(meeting)}
         for turn in turns:
             if turn['id'] in ratings:
                 turn['rating'] = ratings[turn['id']]
             if 'answer' in turn:
                 turn['answer'] = self._desktop_answer(meeting, turn['answer'])
+                # A stored answer keeps its original snapshot; never rewrite it after a
+                # correction. Let the desktop say that newer transcript evidence exists.
+                turn['transcriptChanged'] = set(self._snapshot_transcript_ids(turn['id'])) != current_transcript
             failure = turn.pop('failure', None)
             if failure:
                 turn['error'] = PROVIDER_MESSAGES.get(failure, 'The question could not finish. You can try to continue it.')
@@ -891,6 +1028,34 @@ class DesktopBridge:
         assistant = self._assistant_for(meeting)
         answer = asyncio.run(assistant.ask(snapshot, question, conversation=CONVERSATION, skill=skill))
         return self._desktop_answer(meeting, answer)
+
+    def correct_transcript(self, payload):
+        """Append one user correction as a new immutable segment revision."""
+        meeting = required_text(payload, 'meetingId', 80)
+        source_id = payload.get('segmentId')
+        if type(source_id) is not int or source_id < 1:
+            raise DesktopError('Choose a transcript segment to correct.')
+        text = required_text(payload, 'text', 16_000)
+        capture = self._current_capture()
+        if capture and capture.meeting == meeting:
+            raise DesktopError('Stop recording before correcting the transcript.')
+        with self.store.tx() as db:
+            self.store._check(self.principal, meeting, owner=True)
+            row = db.execute(
+                "SELECT * FROM evidence WHERE id=? AND meeting=? AND kind='segment' "
+                "AND revision=(SELECT MAX(v.revision) FROM evidence v WHERE v.meeting=evidence.meeting "
+                "AND v.kind=evidence.kind AND v.logical=evidence.logical)",
+                (source_id, meeting),
+            ).fetchone()
+            if row is None:
+                raise DesktopError('That transcript segment has changed. Reopen it and try again.')
+            event_id = uuid.uuid4().hex
+            self.store.ingest(self.principal, meeting, {
+                'event_id': event_id, 'stream': 'desktop-correction-' + event_id, 'seq': 1,
+                'segment_id': row['logical'], 'revision': row['revision'] + 1,
+                'start_ms': row['start_ms'], 'end_ms': row['end_ms'], 'text': text, 'speaker': row['speaker'], 'final': True,
+            })
+        return self._detail(meeting)
 
     def _desktop_answer(self, meeting, answer):
         citations = []
@@ -939,7 +1104,7 @@ class DesktopBridge:
             summary = self.store.summary_get(self.principal, row['snapshot'])
             return {**summary, 'minutes': json.loads(row['content'])} if summary else None
 
-    def _latest_live_summary(self, meeting):
+    def _latest_live_summary(self, meeting, transcript_ids=None):
         from meeting_copilot.store import Denied
 
         with self.store.read() as db:
@@ -952,9 +1117,11 @@ class DesktopBridge:
                 ''', (meeting, self.principal))
             for row in rows:
                 try:
-                    return self.store.summary_get(self.principal, row['id'])
+                    summary = self.store.summary_get(self.principal, row['id'])
                 except Denied:
                     continue
+                if transcript_ids is None or set(self._snapshot_transcript_ids(row['id'])) == set(transcript_ids):
+                    return summary
         return None
 
     def _final_summary(self, meeting, assistant):
@@ -996,7 +1163,7 @@ class DesktopBridge:
         snapshot = self._scope(meeting)
         transcript_ids = self._snapshot_transcript_ids(snapshot)
         minutes = self._saved_minutes(meeting, transcript_ids)
-        latest = minutes or self._latest_live_summary(meeting)
+        latest = minutes or self._latest_live_summary(meeting, transcript_ids)
         refs = set(json.loads(self.store.snapshot_info(self.principal, snapshot)['refs']))
         if latest and set(latest['refs']).issubset(refs):
             with self.store.tx() as db:
@@ -1028,7 +1195,7 @@ class DesktopBridge:
         return {'path': str(destination)}
 
     def import_audio(self, payload):
-        from meeting_copilot.audio import LocalASR
+        from meeting_copilot.audio import LocalASR, SpeakerLabelError, diarize_audio, sentence_segments, speaker_for_segment, word_fragments
 
         meeting = required_text(payload, 'meetingId', 80)
         if meeting == self.sample_id:
@@ -1042,14 +1209,32 @@ class DesktopBridge:
         asr = None
         try:
             asr = LocalASR(self.root, model=self.config.asr_model, allow_download=True)
-            segments = asr.transcribe(path)
+            raw_segments = asr.transcribe(path)
+            segments = list(sentence_segments(word_fragments(raw_segments)))
         except Exception as exc:
+            self.trace.emit('desktop_import_failed', reason='transcription')
             raise DesktopError('Could not transcribe this file. Check the audio format and the connection for the first model download.') from exc
         finally:
             if asr:
                 asr.close()
         if not segments:
             raise DesktopError('No speech was detected in this file.')
+        # Keep the established import path independent: a successful ordinary
+        # transcription must not fail merely because optional diarization needs
+        # additional CPU or memory for this particular recording.
+        speaker_warning = None
+        if self.config.speaker_labels:
+            expected_speakers = payload.get('speakerCount', 0)
+            if type(expected_speakers) is not int or not 0 <= expected_speakers <= 8:
+                raise DesktopError('Choose an expected speaker count from 0 to 8.')
+            try:
+                speaker_ranges = diarize_audio(path, self.root, expected_speakers=expected_speakers)
+            except SpeakerLabelError as exc:
+                self.trace.emit('desktop_import_failed', reason='speaker_labels')
+                speaker_ranges = ()
+                speaker_warning = f'Audio was transcribed, but speaker labels were unavailable: {exc}'
+        else:
+            speaker_ranges = ()
         stream = uuid.uuid4().hex
         with self.store.tx():
             for number, segment in enumerate(segments, 1):
@@ -1057,9 +1242,12 @@ class DesktopBridge:
                 self.store.ingest(self.principal, meeting, {
                     'event_id': event_id, 'segment_id': event_id, 'stream': stream, 'seq': number,
                     'revision': 1, 'start_ms': offset + segment.start_ms, 'end_ms': offset + segment.end_ms,
-                    'text': segment.text, 'final': True,
+                    'text': segment.text, 'speaker': speaker_for_segment(segment, speaker_ranges), 'final': True,
                 })
-        return self._detail(meeting)
+        detail = self._detail(meeting)
+        if speaker_warning:
+            detail['speakerLabelsWarning'] = speaker_warning
+        return detail
 
     def devices(self, _payload):
         from meeting_copilot.audio import microphones

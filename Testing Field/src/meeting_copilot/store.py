@@ -35,10 +35,11 @@ class Store:
         self.db.executescript('''
         PRAGMA foreign_keys=ON;
         PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT);
+        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,title TEXT,owner TEXT,pinned INTEGER NOT NULL DEFAULT 0,trashed_at REAL,updated_at REAL NOT NULL DEFAULT 0,group_id TEXT);
+        CREATE TABLE IF NOT EXISTS meeting_groups(id TEXT PRIMARY KEY,owner TEXT,title TEXT,created_at REAL,updated_at REAL,UNIQUE(owner,title));
         CREATE TABLE IF NOT EXISTS acl(meeting TEXT REFERENCES meetings ON DELETE CASCADE,user TEXT,PRIMARY KEY(meeting,user));
         CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,meeting TEXT REFERENCES meetings ON DELETE CASCADE,root TEXT,owner TEXT,active INTEGER);
-        CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
+        CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,meeting TEXT REFERENCES meetings ON DELETE CASCADE,kind TEXT,logical TEXT,revision INTEGER,text TEXT,hash TEXT,start_ms INTEGER,end_ms INTEGER,final INTEGER,speaker TEXT,folder TEXT,path TEXT,observed_at REAL,UNIQUE(meeting,kind,logical,revision));
         CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5(text);
         CREATE TRIGGER IF NOT EXISTS ev_insert AFTER INSERT ON evidence BEGIN INSERT INTO evidence_fts(rowid,text) VALUES(new.id,new.text); END;
         CREATE TRIGGER IF NOT EXISTS ev_delete AFTER DELETE ON evidence BEGIN DELETE FROM evidence_fts WHERE rowid=old.id; END;
@@ -53,6 +54,18 @@ class Store:
         CREATE TABLE IF NOT EXISTS checkpoints(snapshot TEXT REFERENCES snapshots ON DELETE CASCADE,user TEXT,conversation TEXT,state TEXT,PRIMARY KEY(snapshot,user,conversation));
         CREATE TABLE IF NOT EXISTS summaries(snapshot TEXT REFERENCES snapshots ON DELETE CASCADE,meeting TEXT REFERENCES meetings ON DELETE CASCADE,refs TEXT,text TEXT,PRIMARY KEY(snapshot,meeting));
         ''')
+        columns = {row['name'] for row in self.db.execute('PRAGMA table_info(meetings)')}
+        if 'pinned' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
+        if 'trashed_at' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN trashed_at REAL')
+        if 'updated_at' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
+        if 'group_id' not in columns:
+            self.db.execute('ALTER TABLE meetings ADD COLUMN group_id TEXT')
+        evidence_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(evidence)')}
+        if 'speaker' not in evidence_columns:
+            self.db.execute('ALTER TABLE evidence ADD COLUMN speaker TEXT')
         self.db.commit()
         # Additive v0.1 upgrade: preserve existing answers as prior turns. Old
         # snapshots have turn cutoff zero; only new snapshots may consume them.
@@ -118,8 +131,71 @@ class Store:
     def create(self,user,meeting,title):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',meeting): raise ValueError('invalid meeting ID')
         with self.tx() as db:
-            db.execute('INSERT INTO meetings VALUES(?,?,?)',(meeting,title[:200],user))
+            db.execute('INSERT INTO meetings(id,title,owner,pinned,trashed_at,updated_at) VALUES(?,?,?,?,?,?)',
+                       (meeting,title[:200],user,0,None,time.time()))
             db.execute('INSERT INTO acl VALUES(?,?)',(meeting,user))
+
+    def rename(self,user,meeting,title):
+        title=' '.join(str(title).split())
+        if not title or len(title)>200: raise ValueError('invalid meeting title')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET title=?,updated_at=? WHERE id=?',(title,time.time(),meeting))
+
+    def pin(self,user,meeting,pinned):
+        if type(pinned) is not bool: raise ValueError('pinned must be a boolean')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET pinned=?,updated_at=? WHERE id=?',(int(pinned),time.time(),meeting))
+
+    def trash(self,user,meeting):
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET trashed_at=?,pinned=0,updated_at=? WHERE id=?',(time.time(),time.time(),meeting))
+
+    def restore(self,user,meeting):
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            db.execute('UPDATE meetings SET trashed_at=NULL,updated_at=? WHERE id=?',(time.time(),meeting))
+
+    def _group(self, db, user, group):
+        row = db.execute('SELECT id FROM meeting_groups WHERE id=? AND owner=?', (group, user)).fetchone()
+        if row is None: raise Denied('meeting group access denied')
+
+    def list_groups(self,user):
+        with self.read():
+            return [dict(row) for row in self.db.execute(
+                'SELECT id,title FROM meeting_groups WHERE owner=? ORDER BY title COLLATE NOCASE,id LIMIT 50', (user,))]
+
+    def create_group(self,user,group,title):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', group): raise ValueError('invalid group ID')
+        title=' '.join(str(title).split())
+        if not title or len(title)>80: raise ValueError('invalid group title')
+        with self.tx() as db:
+            now=time.time()
+            db.execute('INSERT INTO meeting_groups(id,owner,title,created_at,updated_at) VALUES(?,?,?,?,?)',
+                       (group,user,title,now,now))
+
+    def rename_group(self,user,group,title):
+        title=' '.join(str(title).split())
+        if not title or len(title)>80: raise ValueError('invalid group title')
+        with self.tx() as db:
+            self._group(db,user,group)
+            db.execute('UPDATE meeting_groups SET title=?,updated_at=? WHERE id=?',(title,time.time(),group))
+
+    def delete_group(self,user,group):
+        with self.tx() as db:
+            self._group(db,user,group)
+            db.execute('UPDATE meetings SET group_id=NULL,updated_at=? WHERE owner=? AND group_id=?',
+                       (time.time(),user,group))
+            db.execute('DELETE FROM meeting_groups WHERE id=?',(group,))
+
+    def assign_group(self,user,meeting,group):
+        if group is not None and (not isinstance(group,str) or not group): raise ValueError('invalid meeting group')
+        with self.tx() as db:
+            self._check(user,meeting,True)
+            if group is not None: self._group(db,user,group)
+            db.execute('UPDATE meetings SET group_id=?,updated_at=? WHERE id=?',(group,time.time(),meeting))
 
     def grant(self,user,meeting,other,allow=True):
         with self.tx() as db:
@@ -128,9 +204,12 @@ class Store:
             if allow: db.execute('INSERT OR IGNORE INTO acl VALUES(?,?)',(meeting,other))
             else: db.execute('DELETE FROM acl WHERE meeting=? AND user=?',(meeting,other))
 
-    def list_meetings(self,user):
+    def list_meetings(self,user,*,trashed=False):
         with self.read():
-            return [dict(r) for r in self.db.execute('SELECT m.* FROM meetings m JOIN acl a ON m.id=a.meeting WHERE a.user=? ORDER BY m.id LIMIT 50',(user,))]
+            return [dict(r) for r in self.db.execute(
+                'SELECT m.* FROM meetings m JOIN acl a ON m.id=a.meeting WHERE a.user=? '
+                'AND (m.trashed_at IS NOT NULL)=? ORDER BY m.pinned DESC,m.updated_at DESC,m.rowid DESC LIMIT 50',
+                (user,int(trashed)))]
 
     def metadata(self,user,meeting):
         with self.read(): return self._check(user,meeting)
@@ -142,7 +221,9 @@ class Store:
         if kind not in ('segment','supplement'): raise ValueError('invalid kind')
         if not isinstance(event['text'],str) or not 0<len(event['text'])<=16000: raise ValueError('invalid text length')
         if not isinstance(event['revision'],int) or event['revision']<1 or event['seq']<1 or event['start_ms']<0 or event['end_ms']<event['start_ms']: raise ValueError('invalid event numbers')
-        payload={k:event[k] for k in required};payload['final']=bool(event.get('final',False));payload['stream']=str(event.get('stream','replay'));payload['kind']=kind
+        speaker=event.get('speaker')
+        if speaker is not None and (not isinstance(speaker,str) or not 1<=len(speaker)<=80): raise ValueError('invalid speaker')
+        payload={k:event[k] for k in required};payload['final']=bool(event.get('final',False));payload['stream']=str(event.get('stream','replay'));payload['kind']=kind;payload['speaker']=speaker
         h=digest(json.dumps(payload,sort_keys=True))
         with self.tx() as db:
             self._check(user,meeting,True)
@@ -150,8 +231,9 @@ class Store:
             if old:
                 if old['hash']!=h: raise ValueError('event ID collision')
                 return old['evidence']
-            rid=db.execute('INSERT INTO evidence(meeting,kind,logical,revision,text,hash,start_ms,end_ms,final,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(meeting,kind,event['segment_id'],event['revision'],event['text'],digest(event['text']),event['start_ms'],event['end_ms'],int(payload['final']),time.time())).lastrowid
+            rid=db.execute('INSERT INTO evidence(meeting,kind,logical,revision,text,hash,start_ms,end_ms,final,speaker,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(meeting,kind,event['segment_id'],event['revision'],event['text'],digest(event['text']),event['start_ms'],event['end_ms'],int(payload['final']),speaker,time.time())).lastrowid
             db.execute('INSERT INTO events VALUES(?,?,?,?,?,?)',(meeting,event['event_id'],payload['stream'],event['seq'],h,rid))
+            db.execute('UPDATE meetings SET updated_at=? WHERE id=?',(time.time(),meeting))
             return rid
 
     def gaps(self,user,meeting):
