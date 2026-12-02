@@ -1,7 +1,20 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-01)
 
+- Fixed: importing a read-only recording on Windows never finished. The window
+  stayed on "Importing…" because removing the private copy of the file failed
+  and the result was never delivered; the transcript only appeared after a
+  restart.
+- An imported file's transcript now appears row by row while it is transcribed,
+  with a progress percentage, on Windows. The rows are a preview and the
+  meeting is still stored once at the end, so cancelling leaves it unchanged.
+  The macOS host has not opted in yet and shows the transcript when the import
+  finishes.
+- Fixed: rebuilding the Windows developer bundle right after closing the app
+  could move every file of the project's `.venv` into `build\windows.previous`.
+  The launcher now only renames bundle folders and removes a bundle's link to
+  the environment before deleting the bundle.
 - Local transcription now turns word-timestamped ASR output into readable,
   bounded sentence segments for both imported audio and live capture.
 - Optional, offline speaker labels for imported audio: one-click model download,

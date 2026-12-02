@@ -12,7 +12,18 @@ window.copilotReceive = (reply) => {
   else request.reject(new Error(reply.error || "Something went wrong. Please try again."));
 };
 
-function bridge(action, payload = {}) {
+// A host that supports it sends interim events for a request that is still running.
+window.copilotEvent = (message) => {
+  const request = pending.get(message?.id);
+  if (!request?.onEvent) return;
+  try {
+    request.onEvent(message);
+  } catch {
+    // A display problem with one event must not break the request it belongs to.
+  }
+};
+
+function bridge(action, payload = {}, onEvent = null) {
   return new Promise((resolve, reject) => {
     const handler = window.webkit?.messageHandlers?.copilot;
     if (!handler) {
@@ -20,7 +31,7 @@ function bridge(action, payload = {}) {
       return;
     }
     const id = String(++nextRequest);
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, onEvent });
     try {
       handler.postMessage({ id, action, payload });
     } catch (error) {
@@ -57,6 +68,8 @@ const state = {
   skill: "auto",
   feedbackTurn: null,
   settings: null,
+  // Rows of a running audio import, shown before the transcript is stored.
+  importPreview: null,
 };
 
 const PANE_STORAGE_KEY = "meeting-copilot.pane-widths.v1";
@@ -332,6 +345,17 @@ function renderMeetings() {
   byId("meeting-sort").value = state.meetingSort;
 }
 
+function importLabel() {
+  const preview = state.importPreview;
+  if (preview?.stage === "speakers") return " Labelling speakers…";
+  return preview?.progress ? " Importing… " + Math.round(preview.progress * 100) + "%" : " Importing…";
+}
+
+function previewSegments() {
+  const preview = state.importPreview;
+  return preview && preview.meetingId === state.meeting?.id ? preview.segments : [];
+}
+
 function renderControls() {
   const meeting = state.meeting;
   const recording = meeting && state.recordingId === meeting.id;
@@ -345,7 +369,7 @@ function renderControls() {
   byId("record-low-latency").disabled = busy || state.recordingId !== null;
   byId("import-button").disabled = !meeting || meeting.mode === "sample" || busy || state.recordingId !== null;
   byId("import-button").title = meeting?.mode === "sample" ? "Create a meeting to import audio" : "";
-  byId("import-button").lastChild.textContent = state.busy === "import" ? " Importing…" : " Import audio";
+  byId("import-button").lastChild.textContent = state.busy === "import" ? importLabel() : " Import audio";
   byId("cancel-import-button").hidden = state.busy !== "import";
   byId("cancel-import-button").disabled = false;
   byId("export-button").disabled = !meeting || busy;
@@ -434,13 +458,13 @@ function renderTranscript() {
   const empty = byId("transcript-empty");
   const scroll = byId("transcript-scroll");
   const position = scroll.scrollTop;
-  const segments = state.meeting?.segments || [];
+  const segments = (state.meeting?.segments || []).concat(previewSegments());
   const query = state.query.toLocaleLowerCase();
   const visible = query ? segments.filter((item) => String(item.text).toLocaleLowerCase().includes(query)) : segments;
   const rows = document.createDocumentFragment();
   for (const segment of visible) {
     const id = String(segment.id);
-    const row = make("li", "transcript-row");
+    const row = make("li", segment.preview ? "transcript-row transcript-row-preview" : "transcript-row");
     row.id = "segment-" + id;
     row.dataset.sourceId = id;
     row.classList.toggle("highlighted", id === state.highlighted);
@@ -455,7 +479,9 @@ function renderTranscript() {
     edit.disabled = Boolean(state.meeting?.recording) || state.busy !== null;
     edit.setAttribute("aria-label", "Correct transcript at " + duration(segment.startMs));
     edit.addEventListener("click", () => openTranscriptEdit(segment));
-    row.append(meta, body, edit);
+    // A preview row is not stored yet, so there is nothing to correct.
+    if (segment.preview) row.append(meta, body);
+    else row.append(meta, body, edit);
     rows.append(row);
   }
   list.replaceChildren(rows);
@@ -1223,12 +1249,42 @@ byId("generate-summary").addEventListener("click", () => {
   const meeting = state.meeting;
   if (meeting?.segments.length) void requestSummary(meeting.id, !meeting.recording);
 });
+// The backend stores an import only when the whole file is transcribed. Until then the
+// rows it reports are shown as a preview, like a recording, and the reply replaces them.
+function useImportEvent(meetingId, event) {
+  const preview = state.importPreview;
+  if (!preview || preview.meetingId !== meetingId || event?.event !== "importProgress") return;
+  if (typeof event.stage === "string") preview.stage = event.stage;
+  if (Number.isFinite(event.progress)) preview.progress = Math.max(0, Math.min(1, event.progress));
+  const rows = Array.isArray(event.segments) ? event.segments : [];
+  for (const row of rows) {
+    preview.segments.push({
+      id: "import-preview-" + (preview.segments.length + 1), preview: true, speaker: null,
+      text: String(row?.text ?? ""), startMs: Number(row?.startMs) || 0, endMs: Number(row?.endMs) || 0,
+    });
+  }
+  renderControls();
+  if (!rows.length || state.meeting?.id !== meetingId) return;
+  const scroller = byId("transcript-scroll");
+  const follow = state.tab === "transcript" && !state.query && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 28;
+  renderTranscript();
+  if (follow) scroller.scrollTop = scroller.scrollHeight;
+}
+
 function importAudio(meetingId) {
   void action("import", async () => {
-    const detail = await bridge("importAudio", { meetingId, speakerLabels: Boolean(state.settings?.speakerLabels) });
-    if (!detail || detail.cancelled) return;
-    useDetail(detail);
-    toast(detail.speakerLabelsWarning || "Audio import completed.");
+    state.importPreview = { meetingId, segments: [], progress: 0, stage: "" };
+    try {
+      const detail = await bridge("importAudio", { meetingId, speakerLabels: Boolean(state.settings?.speakerLabels) },
+        (event) => useImportEvent(meetingId, event));
+      state.importPreview = null;
+      if (!detail || detail.cancelled) return;
+      useDetail(detail);
+      toast(detail.speakerLabelsWarning || "Audio import completed.");
+    } finally {
+      // Cancelled or failed: nothing was stored, so the preview rows go away again.
+      state.importPreview = null;
+    }
   });
 }
 byId("import-button").addEventListener("click", () => {

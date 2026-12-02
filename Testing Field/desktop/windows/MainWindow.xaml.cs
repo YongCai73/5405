@@ -50,6 +50,7 @@ public partial class MainWindow : Window
         try
         {
             root = BackendPaths.Root();
+            RemoveStaleTransfers();
             await backend.StartAsync(root, CancellationToken.None);
             await Web.EnsureCoreWebView2Async();
             Web.CoreWebView2.WebMessageReceived += WebMessageReceived;
@@ -133,14 +134,29 @@ public partial class MainWindow : Window
                 return false;
             }
         }
-        var folder = Path.Combine(Path.GetTempPath(), "MeetingCopilot", Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(TransferRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var temporary = Path.Combine(folder, action == "importAudio" ? Path.GetFileName(selected) : "meeting.json");
-        if (action == "importAudio") File.Copy(selected, temporary, overwrite: false);
+        if (action == "importAudio")
+        {
+            try
+            {
+                File.Copy(selected, temporary, overwrite: false);
+                // File.Copy keeps a read-only attribute, and a read-only copy cannot be removed afterwards.
+                File.SetAttributes(temporary, FileAttributes.Normal);
+            }
+            catch (Exception)
+            {
+                RemoveTransferFolder(folder);
+                throw;
+            }
+        }
         transfers[id] = new FileTransfer(folder, temporary, action == "export" ? selected : null);
         pending.TryAdd(id, 0);
         var backendPayload = new JsonObject { ["meetingId"] = meeting, ["path"] = temporary };
         if (speakerCount is not null) backendPayload["speakerCount"] = speakerCount.Value;
+        // This host forwards interim events, so the transcript can appear while the file is decoded.
+        if (action == "importAudio") backendPayload["streamTranscript"] = true;
         if (action == "importAudio") activeImportId = id;
         await backend.SendAsync(new JsonObject
         {
@@ -166,6 +182,12 @@ public partial class MainWindow : Window
     {
         var id = Text(reply["id"]);
         if (id is null) return;
+        if (reply["event"] is not null)
+        {
+            // An interim event leaves the request open: only the reply that follows ends it.
+            if (pending.ContainsKey(id)) await DeliverAsync(reply, "copilotEvent");
+            return;
+        }
         pending.TryRemove(id, out _);
         if (id == activeImportId) activeImportId = null;
         if (transfers.TryRemove(id, out var transfer))
@@ -179,13 +201,46 @@ public partial class MainWindow : Window
                     reply["result"] = new JsonObject { ["path"] = transfer.ExportDestination };
                 }
             }
-            catch (IOException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 reply = new JsonObject { ["id"] = id, ["ok"] = false, ["error"] = "Could not save the export to the selected folder." };
             }
-            finally { try { Directory.Delete(transfer.Folder, recursive: true); } catch (IOException) { } }
+            // Cleaning up the private copy must never keep the result from the window.
+            RemoveTransferFolder(transfer.Folder);
         }
         await DeliverAsync(reply);
+    }
+
+    private static string TransferRoot => Path.Combine(Path.GetTempPath(), "MeetingCopilot");
+
+    private static void RemoveTransferFolder(string folder)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Still open or already gone. RemoveStaleTransfers retries on a later start.
+        }
+    }
+
+    /// <summary>Remove private copies that an earlier run could not delete.</summary>
+    private static void RemoveStaleTransfers()
+    {
+        try
+        {
+            foreach (var folder in Directory.EnumerateDirectories(TransferRoot))
+            {
+                // Only this app's own folders, and never one that another window may still be importing.
+                if (Guid.TryParseExact(Path.GetFileName(folder), "N", out _)
+                    && Directory.GetCreationTimeUtc(folder) < DateTime.UtcNow.AddDays(-1))
+                    RemoveTransferFolder(folder);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     private async Task CancelImportAsync(string cancelRequestId)
@@ -198,12 +253,9 @@ public partial class MainWindow : Window
         }
         activeImportId = null;
         pending.TryRemove(importId, out _);
-        if (transfers.TryRemove(importId, out var transfer))
-        {
-            try { Directory.Delete(transfer.Folder, recursive: true); }
-            catch (IOException) { }
-        }
+        // Stop the backend first: it may still hold the private copy open.
         await backend.AbortAsync();
+        if (transfers.TryRemove(importId, out var transfer)) RemoveTransferFolder(transfer.Folder);
         await DeliverAsync(new JsonObject { ["id"] = importId, ["ok"] = false, ["error"] = "Cancelled." });
         try
         {
@@ -216,10 +268,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task DeliverAsync(JsonObject reply)
+    private async Task DeliverAsync(JsonObject reply, string receiver = "copilotReceive")
     {
         if (Web.CoreWebView2 is null) return;
-        await Web.CoreWebView2.ExecuteScriptAsync($"window.copilotReceive({reply.ToJsonString()});");
+        await Web.CoreWebView2.ExecuteScriptAsync($"window.{receiver}?.({reply.ToJsonString()});");
     }
 
     private void BackendStopped()

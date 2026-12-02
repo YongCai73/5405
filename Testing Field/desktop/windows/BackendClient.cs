@@ -91,12 +91,15 @@ internal sealed class BackendClient : IAsyncDisposable
         {
             while (!token.IsCancellationRequested && await output.ReadLineAsync(token) is { } line)
             {
-                if (JsonNode.Parse(line) is JsonObject reply)
+                JsonNode? message;
+                // One unreadable line must not end the loop: every later reply would be lost.
+                try { message = JsonNode.Parse(line); }
+                catch (JsonException) { continue; }
+                if (message is JsonObject reply)
                     Reply?.Invoke(reply);
             }
         }
         catch (OperationCanceledException) { }
-        catch (JsonException) { }
     }
 
     private static async Task DrainDiagnosticsAsync(StreamReader diagnostics, CancellationToken token)

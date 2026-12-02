@@ -265,6 +265,57 @@ def test_word_timestamps_bound_long_single_asr_windows_without_rewriting_speech(
     assert [(row.start_ms, row.end_ms) for row in rows] == [(0, 1800), (2000, 5100), (5100, 7000)]
 
 
+def test_rows_built_one_fragment_at_a_time_match_the_batch_rows():
+    from meeting_copilot.audio import SentenceBuilder, sentence_segments
+
+    fragments = [
+        seg('We should choose', 0, 700), seg('', 700, 705), seg('SQLite for the first release.', 710, 1900),
+        seg('It keeps deployment simple', 2200, 3000), seg('and local.', 3010, 3600),
+        seg('This is still the same speaker', 6000, 10000),
+        seg('and the recognizer did not add punctuation', 10100, 15000),
+        seg('so the next phrase starts a new readable row', 15100, 19000),
+        seg('A separate point', 30000, 30800),
+    ]
+    builder = SentenceBuilder()
+    pushed = [row for fragment in fragments for row in builder.push(fragment)]
+    # The unfinished last row is only available after a flush, and a flush leaves nothing behind.
+    assert pushed[-1].text == 'so the next phrase starts a new readable row'
+    last = builder.flush()
+    assert [row.text for row in last] == ['A separate point']
+    assert pushed + last == list(sentence_segments(fragments))
+    assert len(pushed) == 4 and builder.flush() == []
+
+
+def test_local_asr_previews_exactly_the_segments_it_returns(monkeypatch):
+    import meeting_copilot.audio as audio
+    from types import SimpleNamespace
+    decoded = [seg('We decided to use SQLite.', 0, 2500, [0.9]), seg('Okay.', 2500, 2600, [0.08]),
+               seg('All right.', 3000, 3900, [0.9]), seg('All right.', 4000, 4900, [0.9]),
+               seg('Let us discuss the database choice.', 5000, 7500, [0.9])]
+    progress = []
+
+    class Engine:
+        def __init__(self, *args):
+            pass
+
+        async def transcribe(self, request, report, is_cancelled, segment_ready):
+            for number, segment in enumerate(decoded, 1):
+                segment_ready(segment)
+                report(number / len(decoded), f'Transcribed {number} segments')
+            return SimpleNamespace(segments=list(decoded))
+
+    import local_meeting_ai.adapters.transcription.faster_whisper as fw
+    monkeypatch.setattr(fw, 'FasterWhisperEngine', Engine)
+    asr = audio.LocalASR('.', 'base.en', False)
+    previewed = []
+    kept = asr.transcribe('x.wav', on_segment=previewed.append, on_progress=lambda fraction, message: progress.append(fraction))
+    assert [s.text for s in kept] == ['We decided to use SQLite.', 'All right.', 'Let us discuss the database choice.']
+    assert previewed == kept
+    assert asr.junk_dropped == 2 and progress[-1] == 1.0
+    # The preview keeps its own repeat state: the engine's is advanced once, by the returned list.
+    assert [s.text for s in asr.transcribe('x.wav', on_segment=previewed.append)] == [s.text for s in kept]
+
+
 def test_live_capture_uses_the_same_readable_boundaries_as_imported_audio(monkeypatch, store):
     from types import SimpleNamespace
     import meeting_copilot.audio as audio

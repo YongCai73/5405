@@ -130,6 +130,8 @@ Private questions are kept out of shared meeting notes and desktop exports.
 
 Create a meeting to import an audio file or record from a microphone. Choose your input and start recording after participants agree. macOS asks for microphone permission on first use. Transcription runs in English with the local Faster Whisper model. The first audio operation may need to download the model.
 
+On Windows an imported file's transcript appears row by row while it is transcribed; the meeting itself is stored when the whole file is done, so cancelling leaves it unchanged. The backend sends these preview rows only to a host that passes `streamTranscript` with `importAudio` and forwards interim `importProgress` events to `window.copilotEvent`; the macOS host does not yet, and shows the transcript when the import finishes.
+
 ### Correct a transcript segment
 
 After a meeting is no longer recording, select **Edit** beside a transcript

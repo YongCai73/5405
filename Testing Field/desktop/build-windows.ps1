@@ -50,18 +50,19 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     dotnet publish $projectFile --configuration Release --output $app --self-contained false
     New-Item -ItemType Directory -Path (Join-Path $runtime 'desktop') | Out-Null
-    # This is a developer bundle, not the portable release package. Reuse the
-    # project's environment through a junction rather than copying hundreds of
-    # megabytes on every local rebuild. The portable-package script builds a
-    # standalone Python runtime separately.
-    $bundledVenv = Join-Path $runtime '.venv'
-    New-Item -ItemType Junction -Path $bundledVenv -Target $pythonEnvironment | Out-Null
     Copy-Item -LiteralPath (Join-Path $projectRoot 'src') -Destination (Join-Path $runtime 'src') -Recurse
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'bridge.py') -Destination (Join-Path $runtime 'desktop\bridge.py')
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'minutes.py') -Destination (Join-Path $runtime 'desktop\minutes.py')
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui') -Destination (Join-Path $runtime 'desktop\ui') -Recurse
     Set-Content -LiteralPath (Join-Path $app 'backend-root.txt') -Value '..\Runtime' -NoNewline
-    Move-Item -LiteralPath $stage -Destination $destination
+    # A rename and nothing else: see Rename-Folder in launch.ps1 for why Move-Item is not used.
+    [IO.Directory]::Move($stage, $destination)
+    # This is a developer bundle, not the portable release package. Reuse the
+    # project's environment through a junction rather than copying hundreds of
+    # megabytes on every local rebuild. The portable-package script builds a
+    # standalone Python runtime separately. The link is made last, in the final
+    # folder, so that no step of this script ever moves or copies through it.
+    New-Item -ItemType Junction -Path (Join-Path $destination 'Runtime\.venv') -Target $pythonEnvironment | Out-Null
     Write-Output (Join-Path $destination 'Meeting Copilot\MeetingCopilot.Windows.exe')
 }
 catch {
