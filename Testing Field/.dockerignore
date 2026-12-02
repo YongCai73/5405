@@ -1,0 +1,11 @@
+# Only what the image needs: pyproject.toml, src/ and the desktop files named in the Dockerfile.
+**
+!pyproject.toml
+!src/
+!desktop/bridge.py
+!desktop/minutes.py
+!desktop/web_host.py
+!desktop/ui/
+!desktop/web/
+**/__pycache__
+**/*.pyc

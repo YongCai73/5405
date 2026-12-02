@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Docker image of 0.4.0 for macOS, Windows and Linux: `docker compose up --build`
+  in `Testing Field`, then open http://localhost:8765. A new browser host
+  (`desktop/web_host.py`) serves the shared desktop UI and relays it to the same
+  Python backend, including audio import (uploaded, transcribed locally, then
+  deleted) and export as a download. Live recording is not available in a
+  container. See `Testing Field/DOCKER.md`.
+
 ## 0.4.0 (2026-12-01)
 
 [Release page and Windows portable zip](https://github.com/YongCai73/5405/releases/tag/v0.4.0)

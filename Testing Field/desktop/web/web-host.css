@@ -1,0 +1,3 @@
+/* Browser host additions (see desktop/web_host.py). The dialogs reuse the shared styles. */
+.web-host-file-input { position: fixed; left: -10000px; width: 1px; height: 1px; opacity: 0; }
+.web-host-dialog p { margin: 0 0 12px; line-height: 1.45; }

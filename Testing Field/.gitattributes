@@ -3,3 +3,7 @@
 /Start[[:space:]]Meeting[[:space:]]Copilot.command text eol=lf
 /desktop/launch.cmd text eol=crlf
 /Start[[:space:]]Meeting[[:space:]]Copilot.cmd text eol=crlf
+# The Docker build files are read inside a Linux container.
+/Dockerfile text eol=lf
+/.dockerignore text eol=lf
+/compose.yaml text eol=lf

@@ -20,7 +20,13 @@ the Microsoft Edge WebView2 Runtime, which Windows 11 includes. The build is
 unsigned, so Windows may warn about an unknown publisher. See the
 [release page](https://github.com/YongCai73/5405/releases/tag/v0.4.0).
 
-There is no macOS package; on a Mac, build from source as described below.
+There is no macOS package; on a Mac, build from source as described below,
+or use Docker.
+
+**Docker (macOS, Windows, Linux).** From the `Testing Field` folder, run
+`docker compose up --build -d` and open http://localhost:8765. The same
+interface runs in the browser; live recording is not available in a container,
+so use *Import audio*. See [Testing Field/DOCKER.md](Testing%20Field/DOCKER.md).
 The previous package remains on the
 [0.3.0 release page](https://github.com/YongCai73/5405/releases/tag/v0.3.0).
 

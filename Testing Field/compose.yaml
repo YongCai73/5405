@@ -1,0 +1,36 @@
+# Meeting Copilot 0.4.0 in Docker.
+#
+#   docker compose up --build -d     # build (first time only) and start
+#   open http://localhost:8765       # use it in any browser
+#   docker compose down              # stop (your meetings stay in the volume)
+#   docker compose down -v           # stop and delete everything it stored
+#
+# See DOCKER.md for details.
+name: meeting-copilot
+
+services:
+  meeting-copilot:
+    build: .
+    image: meeting-copilot:0.4.0
+    container_name: meeting-copilot
+    ports:
+      # Reachable from this computer only, never from the network.
+      - "127.0.0.1:8765:8765"
+    environment:
+      # Optional: a model API key for answers written by a model (DeepSeek, OpenAI,
+      # Anthropic, ...). Put MEETING_COPILOT_API_KEY=... in a file named .env next to
+      # this file. Without it the app runs fully offline in "Local only" mode.
+      MEETING_COPILOT_API_KEY: ${MEETING_COPILOT_API_KEY:-}
+    volumes:
+      - meeting-copilot-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  meeting-copilot-data:
