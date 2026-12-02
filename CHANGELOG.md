@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-12-01)
 
+[Release page and Windows portable zip](https://github.com/YongCai73/5405/releases/tag/v0.4.0)
+
 - Fixed: importing a read-only recording on Windows never finished. The window
   stayed on "Importing…" because removing the private copy of the file failed
   and the result was never delivered; the transcript only appeared after a

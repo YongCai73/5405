@@ -5,29 +5,43 @@ transcribes a meeting on your own computer, keeps the transcript in a local
 store, and answers private questions with citations that point back to the
 exact transcript segments or approved project files.
 
-The application is called **Meeting Copilot**. Current source version: **0.4.0**
-(tagged `v0.4.0`; the downloadable portable package below is still 0.3.0).
+The application is called **Meeting Copilot**. Current version: **0.4.0**,
+released on 2026-12-01.
 
 ## Download
 
 | Package | File | SHA-256 |
 |---|---|---|
-| **0.3.0 Windows portable zip** (pre-release) | [MeetingCopilot_0.3.0-windows-x64.zip](https://github.com/YongCai73/5405/releases/download/v0.3.0/MeetingCopilot_0.3.0-windows-x64.zip) | `555d96465fc6ab829d50a9d2fe6b26db5bffbc79fa4c4b36ef2d01e033900323` |
+| **0.4.0 Windows portable zip** | [MeetingCopilot_0.4.0-windows-x64.zip](https://github.com/YongCai73/5405/releases/download/v0.4.0/MeetingCopilot_0.4.0-windows-x64.zip) | `9a6491fac6cf069612a5a001bce60481c2054b29f6d073f26b0a99c10fb133f6` |
 
 Unzip it anywhere and double-click `Start Meeting Copilot.cmd`. Nothing is
 installed, and the PC needs no Python, .NET SDK or source checkout. It needs
 the Microsoft Edge WebView2 Runtime, which Windows 11 includes. The build is
 unsigned, so Windows may warn about an unknown publisher. See the
-[release page](https://github.com/YongCai73/5405/releases/tag/v0.3.0).
+[release page](https://github.com/YongCai73/5405/releases/tag/v0.4.0).
 
-Version 0.3.1 changes documentation and repository layout only, so the 0.3.0
-package is still the current program. There is no macOS package; on a Mac,
-build from source as described below.
+There is no macOS package; on a Mac, build from source as described below.
+The previous package remains on the
+[0.3.0 release page](https://github.com/YongCai73/5405/releases/tag/v0.3.0).
+
+### New in 0.4.0
+
+- An imported recording's transcript appears row by row while it is
+  transcribed (Windows), and cancelling an import leaves the meeting unchanged.
+- Any transcript segment can be corrected; the original is kept as an
+  immutable revision.
+- Meetings can be renamed, pinned, grouped, moved to a Trash and restored.
+- A local usage panel, resizable panes, and optional offline speaker labels
+  for imported audio (beta).
+- Fixed: importing a read-only recording on Windows never finished.
+
+The full list is in the [changelog](CHANGELOG.md).
 
 ## What it does
 
 - **Local transcription.** Records from a microphone or imports audio and
-  transcribes it on the computer with Faster Whisper.
+  transcribes it on the computer with Faster Whisper. Segments can be
+  corrected afterwards without losing the original.
 - **Private questions with citations.** Each answer quotes the transcript or
   approved project files, and a click on a citation opens the source. A
   question only sees what had been said when it was asked.
@@ -45,6 +59,8 @@ build from source as described below.
   allowed and is labelled apart from quotations.
 - **Meeting notes.** A summary with decisions, action items and open
   questions, each linked to the transcript.
+- **Meeting management.** Rename, pin, group and sort meetings; deleting goes
+  through a Trash that can be restored.
 - **Desktop app for Windows and macOS** on one shared backend and window, with
   the model, address and API key set once in Settings. Keys are stored in the
   system credential store, never in a file.
@@ -122,7 +138,8 @@ deterministic release gate. Real-endpoint checks are recorded in
 
 - The macOS app was not compiled or run on a Mac for 0.3.0 or 0.3.1. It shares
   the window and backend with Windows, but the host and launcher are untested
-  there.
+  there. In 0.4.0 the row-by-row import preview is Windows only; the macOS
+  host shows an imported transcript when the import finishes.
 - The Windows package is unsigned and has not been tried on a PC that never
   had Python or .NET installed.
 - Real-model checks used one provider and model (`deepseek-flash`). Other
