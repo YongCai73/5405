@@ -89,9 +89,16 @@ key cannot be saved from the Settings window. Give it to the container instead:
    MEETING_COPILOT_API_KEY=sk-...
    ```
 
+   On Windows, make sure the file is named `.env` and not `.env.txt` (in
+   Notepad, choose Save as type: All files).
+
 2. Restart: `docker compose up -d`.
 3. In the app, open **Settings**, choose the provider (for example DeepSeek),
    tick the consent box that allows meeting excerpts to be sent to it, and save.
+
+The key field in Settings stays greyed out in Docker; Settings instead reports
+that the environment variable MEETING_COPILOT_API_KEY is set. Use **Test** to
+check the connection.
 
 The `.env` file is ignored by Git. The key stays on your computer and is sent
 only to the provider you choose.
