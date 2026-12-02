@@ -97,8 +97,8 @@ key cannot be saved from the Settings window. Give it to the container instead:
    tick the consent box that allows meeting excerpts to be sent to it, and save.
 
 The key field in Settings stays greyed out in Docker; Settings instead reports
-that the environment variable MEETING_COPILOT_API_KEY is set. Use **Test** to
-check the connection.
+that the environment variable MEETING_COPILOT_API_KEY is set. Use **Test
+connection** to check it.
 
 The `.env` file is ignored by Git. The key stays on your computer and is sent
 only to the provider you choose.
