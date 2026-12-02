@@ -79,29 +79,22 @@ instead; it goes through the same transcription and question answering.
 
 ## Optional: a model API key
 
-The container cannot use the macOS Keychain or Windows Credential Manager, so a
-key cannot be saved from the Settings window. Give it to the container instead:
+For answers written by a language model (DeepSeek, OpenAI, Anthropic, ...), open
+**Settings**, choose the provider, paste the key, tick the box that allows
+meeting excerpts to be sent to that provider, and click **Save**. **Test
+connection** checks it.
 
-1. In the `Testing Field` folder, create a file named `.env` containing one line,
-   for example for DeepSeek:
+A container has no Keychain or Credential Manager, so the key is kept in a
+private file on the container's data volume, readable only by the app inside the
+container. It is not shown again, it is sent only to the provider you chose,
+**Remove saved key** deletes it, and `docker compose down -v` deletes it with
+everything else.
 
-   ```
-   MEETING_COPILOT_API_KEY=sk-...
-   ```
-
-   On Windows, make sure the file is named `.env` and not `.env.txt` (in
-   Notepad, choose Save as type: All files).
-
-2. Restart: `docker compose up -d`.
-3. In the app, open **Settings**, choose the provider (for example DeepSeek),
-   tick the consent box that allows meeting excerpts to be sent to it, and save.
-
-The key field in Settings stays greyed out in Docker; Settings instead reports
-that the environment variable MEETING_COPILOT_API_KEY is set. Use **Test
-connection** to check it.
-
-The `.env` file is ignored by Git. The key stays on your computer and is sent
-only to the provider you choose.
+Alternatively, pass the key as an environment variable, which takes priority
+over a saved key: create a file named `.env` in the `Testing Field` folder
+containing one line, `MEETING_COPILOT_API_KEY=sk-...` (on Windows make sure the
+file is named `.env`, not `.env.txt`; in Notepad choose Save as type: All
+files), then run `docker compose up -d`. The `.env` file is ignored by Git.
 
 ## How it is kept safe
 
@@ -111,9 +104,9 @@ only to the provider you choose.
 - The app runs as an unprivileged user, with a read-only file system, no Linux
   capabilities and `no-new-privileges`. It can write only to its data volume
   and a small temporary area.
-- Meetings, settings and imported audio stay in the Docker volume
-  `meeting-copilot_meeting-copilot-data`. Uploaded recordings are deleted once
-  they have been transcribed; only the transcript is kept.
+- Meetings, settings, a saved API key and imported audio stay in the Docker
+  volume `meeting-copilot_meeting-copilot-data`. Uploaded recordings are deleted
+  once they have been transcribed; only the transcript is kept.
 - Nothing is sent anywhere unless you configure a model provider in Settings
   and allow it.
 

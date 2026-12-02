@@ -10,8 +10,11 @@
   Python backend, including audio import (uploaded, transcribed locally, then
   deleted) and export as a download. Live recording is not available in a
   container. See `Testing Field/DOCKER.md`.
-- The application itself is unchanged from 0.4.0; the 0.4.0 Windows portable zip
-  remains the Windows download.
+- In Docker, an API key can be pasted in Settings. It is kept in an owner-only
+  file on the container's data volume (`MEETING_COPILOT_KEY_FILE`);
+  `MEETING_COPILOT_API_KEY` in a `.env` file still works and takes priority.
+- The macOS and Windows apps are unchanged and keep using the system credential
+  store; the 0.4.0 Windows portable zip remains the Windows download.
 
 ## 0.4.0 (2026-12-01)
 

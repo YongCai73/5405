@@ -6,7 +6,7 @@ store, and answers private questions with citations that point back to the
 exact transcript segments or approved project files.
 
 The application is called **Meeting Copilot**. Current version: **0.4.1**,
-released on 2026-12-02 (adds the Docker image; the app is unchanged from 0.4.0).
+released on 2026-12-02 (adds the Docker image; the desktop apps are unchanged from 0.4.0).
 
 ## Download
 

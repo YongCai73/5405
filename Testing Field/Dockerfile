@@ -10,9 +10,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    # The OS credential store does not exist in a container. An API key comes from the
-    # MEETING_COPILOT_API_KEY environment variable instead (see compose.yaml).
-    MEETING_COPILOT_KEYRING=0
+    # A container has no OS credential store. A key pasted in Settings is kept in this
+    # owner-only file on the data volume instead; MEETING_COPILOT_API_KEY (compose.yaml)
+    # still works and takes priority.
+    MEETING_COPILOT_KEY_FILE=/data/secrets/api-keys.json
 
 WORKDIR /app
 

@@ -1690,10 +1690,15 @@ function renderSettings(settings) {
   byId("speaker-labels-status").textContent = speakerPack.installed
     ? "Installed privately on this computer. Labels are anonymous (Speaker 1, Speaker 2) and run offline."
     : "Download once without an account. The pack is only used if you turn this option on and then import audio.";
+  // The Docker image has no OS credential store; it keeps keys in a private file on its own data volume.
+  const inContainer = settings.keyStore === "file";
+  const where = inContainer ? "this container's private data volume" : "this computer's credential store";
   let status = settings.keySaved
-    ? "A key for " + settings.keyHost + " is saved in this computer's credential store. Paste a new one only to replace it."
+    ? "A key for " + settings.keyHost + " is saved in " + where + ". Paste a new one only to replace it."
     : (settings.keyHost ? "No key is saved for " + settings.keyHost + " yet. " : "")
-      + "Stored in this computer's credential store, never in a file, and not shown again.";
+      + (inContainer
+        ? "Stored only in this container's private data volume (removed by docker compose down -v), and not shown again."
+        : "Stored in this computer's credential store, never in a file, and not shown again.");
   if (settings.keyInEnvironment) status = "The environment variable " + settings.keyName + " is set and takes priority." + (settings.keySaved ? " A saved key also exists." : "");
   if (!settings.keyStoreAvailable) status += " The credential store is unavailable in this build, so a key cannot be saved here.";
   byId("settings-key-status").textContent = status;

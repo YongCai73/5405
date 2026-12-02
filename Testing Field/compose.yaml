@@ -17,9 +17,10 @@ services:
       # Reachable from this computer only, never from the network.
       - "127.0.0.1:8765:8765"
     environment:
-      # Optional: a model API key for answers written by a model (DeepSeek, OpenAI,
-      # Anthropic, ...). Put MEETING_COPILOT_API_KEY=... in a file named .env next to
-      # this file. Without it the app runs fully offline in "Local only" mode.
+      # Optional: an API key can be pasted in the app's Settings. Alternatively put
+      # MEETING_COPILOT_API_KEY=... in a file named .env next to this file; it then
+      # takes priority over a saved key. Without a key the app runs fully offline in
+      # "Local only" mode.
       MEETING_COPILOT_API_KEY: ${MEETING_COPILOT_API_KEY:-}
     volumes:
       - meeting-copilot-data:/data

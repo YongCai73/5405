@@ -860,7 +860,8 @@ class DesktopBridge:
             'model': '' if local else config.model, 'baseUrl': config.base_url or '',
             'sendEvidence': config.send_evidence, 'preset': preset, 'presets': [dict(row) for row in MODEL_PRESETS],
             'keyName': name, 'keyInEnvironment': in_environment, 'keySaved': saved,
-            'keyHost': host or '', 'keyStoreAvailable': credentials.store_available(), 'configFile': str(self.config_path),
+            'keyHost': host or '', 'keyStoreAvailable': credentials.store_available(), 'keyStore': credentials.store_kind(),
+            'configFile': str(self.config_path),
             # How far the assistant may go on its own before answering.
             'researchRetries': config.research_retries, 'researchRetriesLimit': 5,
             'toolRounds': config.tool_rounds, 'toolRoundsLimit': 2,
