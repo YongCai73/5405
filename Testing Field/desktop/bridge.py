@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import uuid
 
 from meeting_copilot.desktop_questions import DesktopQuestions, QueueFull
@@ -108,8 +109,14 @@ def timestamp(milliseconds):
     return f'{hours:d}:{minutes:02d}:{seconds:02d}' if hours else f'{minutes:02d}:{seconds:02d}'
 
 
+_WRITE_LOCK = threading.Lock()
+
+
 def write_json(stream, value):
-    print(json.dumps(value, ensure_ascii=True, separators=(',', ':')), file=stream, flush=True)
+    # Import progress is written from the speech engine's worker thread, so a line must stay whole.
+    line = json.dumps(value, ensure_ascii=True, separators=(',', ':'))
+    with _WRITE_LOCK:
+        print(line, file=stream, flush=True)
 
 
 def session_health(payload):
@@ -353,6 +360,7 @@ class DesktopBridge:
         from meeting_copilot.trace import Trace
 
         self.config = config
+        self._notify = None
         # Where Settings saves the model choice; the workspace default when none was given.
         self.config_path = Path(config_path) if config_path else Path(config._base) / 'config.json'
         self.root = config.root
@@ -416,7 +424,20 @@ class DesktopBridge:
                 self.workers.close()
                 self.store.close()
 
-    def run(self, action, payload):
+    def run(self, action, payload, notify=None):
+        """Run one desktop action.
+
+        ``notify`` sends an interim event for this request to the host before the reply.
+        Only a host that asks for events gets them, so a host that expects exactly one
+        message per request keeps working unchanged.
+        """
+        self._notify = notify
+        try:
+            return self._run(action, payload)
+        finally:
+            self._notify = None
+
+    def _run(self, action, payload):
         handlers = {
             'bootstrap': self.bootstrap,
             'demo': self.demo,
@@ -1194,6 +1215,56 @@ class DesktopBridge:
                 temporary.unlink(missing_ok=True)
         return {'path': str(destination)}
 
+    def _import_preview(self, offset):
+        """Show an import's transcript while it is decoded, when the host asked for that.
+
+        The engine already reports every decoded segment; this forwards them as readable
+        rows. It is display only: nothing is stored until the whole file has been
+        transcribed, so a cancelled or failed import still leaves the meeting untouched.
+        """
+        notify = self._notify
+        if notify is None:
+            return None
+        from meeting_copilot.audio import SentenceBuilder, word_fragments
+
+        builder = SentenceBuilder()
+        sent = {'percent': -1}
+
+        def send(**event):
+            try:
+                notify({'event': 'importProgress', **event})
+            except Exception:
+                # A host that stopped listening must not fail the transcription itself.
+                pass
+
+        def rows(sentences):
+            return [{'text': row.text, 'startMs': offset + row.start_ms, 'endMs': offset + row.end_ms}
+                    for row in sentences]
+
+        def on_segment(segment):
+            try:
+                ready = [row for fragment in word_fragments([segment]) for row in builder.push(fragment)]
+            except Exception:
+                return
+            if ready:
+                send(stage='transcribing', segments=rows(ready))
+
+        def on_progress(fraction, *_message):
+            if type(fraction) not in (int, float) or not math.isfinite(fraction):
+                return
+            percent = max(0, min(100, int(fraction * 100)))
+            if percent != sent['percent']:
+                sent['percent'] = percent
+                send(stage='transcribing', progress=percent / 100)
+
+        def finish():
+            ready = builder.flush()
+            if ready:
+                send(stage='transcribing', segments=rows(ready))
+
+        return SimpleNamespace(hooks={'on_segment': on_segment, 'on_progress': on_progress},
+                               finish=finish, stage=lambda name: send(stage=name))
+
     def import_audio(self, payload):
         from meeting_copilot.audio import LocalASR, SpeakerLabelError, diarize_audio, sentence_segments, speaker_for_segment, word_fragments
 
@@ -1206,10 +1277,11 @@ class DesktopBridge:
         if not path.is_file():
             raise DesktopError('Choose an existing audio file.')
         offset = self._offset(meeting)
+        preview = self._import_preview(offset) if payload.get('streamTranscript') is True else None
         asr = None
         try:
             asr = LocalASR(self.root, model=self.config.asr_model, allow_download=True)
-            raw_segments = asr.transcribe(path)
+            raw_segments = asr.transcribe(path, **(preview.hooks if preview else {}))
             segments = list(sentence_segments(word_fragments(raw_segments)))
         except Exception as exc:
             self.trace.emit('desktop_import_failed', reason='transcription')
@@ -1219,6 +1291,8 @@ class DesktopBridge:
                 asr.close()
         if not segments:
             raise DesktopError('No speech was detected in this file.')
+        if preview:
+            preview.finish()
         # Keep the established import path independent: a successful ordinary
         # transcription must not fail merely because optional diarization needs
         # additional CPU or memory for this particular recording.
@@ -1227,6 +1301,8 @@ class DesktopBridge:
             expected_speakers = payload.get('speakerCount', 0)
             if type(expected_speakers) is not int or not 0 <= expected_speakers <= 8:
                 raise DesktopError('Choose an expected speaker count from 0 to 8.')
+            if preview:
+                preview.stage('speakers')
             try:
                 speaker_ranges = diarize_audio(path, self.root, expected_speakers=expected_speakers)
             except SpeakerLabelError as exc:
@@ -1317,7 +1393,11 @@ def serve(bridge, stream):
             payload = request.get('payload', {})
             if not isinstance(payload, dict):
                 raise DesktopError('Invalid desktop request payload.')
-            result = bridge.run(request.get('action'), payload)
+            def notify(event, request_id=request_id):
+                # An interim message carries "event" and no "ok"; the reply below ends the request.
+                write_json(stream, {'id': request_id, **event})
+
+            result = bridge.run(request.get('action'), payload, notify)
             reply = {'id': request_id, 'ok': True, 'result': result}
         except (json.JSONDecodeError, UnicodeDecodeError):
             reply = {'id': request_id, 'ok': False, 'error': 'Invalid desktop request.'}

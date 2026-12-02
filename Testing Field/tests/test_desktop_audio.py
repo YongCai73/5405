@@ -131,6 +131,109 @@ def test_advanced_import_keeps_transcript_when_speaker_labels_fail(desktop, monk
     assert 'speaker labels were unavailable' in result['speakerLabelsWarning']
 
 
+def test_import_previews_rows_while_transcribing_and_stores_once_at_the_end(desktop, monkeypatch, tmp_path):
+    import meeting_copilot.audio as audio
+
+    decoded = [
+        SimpleNamespace(text='We should choose', start_ms=0, end_ms=700, metadata={}),
+        SimpleNamespace(text='SQLite for the first release.', start_ms=710, end_ms=1_900, metadata={}),
+        SimpleNamespace(text='A separate point', start_ms=6_000, end_ms=6_800, metadata={}),
+    ]
+    events = []
+    stored_during_preview = []
+
+    class FakeAsr:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, path, on_segment=None, on_progress=None):
+            on_progress(0.02, 'Loading the tiny.en model')
+            for number, segment in enumerate(decoded, 1):
+                on_segment(segment)
+                on_progress(number / len(decoded), f'Transcribed {number} segments')
+                stored_during_preview.append(len(desktop.meeting({'meetingId': 'm'})['segments']))
+            return decoded
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio, 'LocalASR', FakeAsr)
+    with desktop.store.tx():
+        desktop.store.ingest('alice', 'm', {
+            'event_id': 'earlier-1', 'segment_id': 'earlier-1', 'stream': 'earlier', 'seq': 1, 'revision': 1,
+            'start_ms': 0, 'end_ms': 10_000, 'text': 'Recorded earlier.', 'speaker': None, 'final': True,
+        })
+    media = tmp_path / 'input.m4a'
+    media.write_bytes(b'not-decoded-by-the-fake')
+    result = desktop.run('importAudio', {'meetingId': 'm', 'path': str(media), 'streamTranscript': True}, events.append)
+
+    assert all(event['event'] == 'importProgress' for event in events)
+    preview = [row for event in events for row in event.get('segments', [])]
+    # Rows arrive as soon as they are complete, already placed after the existing transcript.
+    assert preview == [
+        {'text': 'We should choose SQLite for the first release.', 'startMs': 10_000, 'endMs': 11_900},
+        {'text': 'A separate point', 'startMs': 16_000, 'endMs': 16_800},
+    ]
+    assert [event['progress'] for event in events if 'progress' in event] == [0.02, 0.33, 0.66, 1.0]
+    # Nothing is stored until the whole file is transcribed, and the stored rows are the previewed ones.
+    assert stored_during_preview == [1, 1, 1]
+    imported = result['segments'][1:]
+    assert [(row['text'], row['startMs'], row['endMs']) for row in imported] == [
+        (row['text'], row['startMs'], row['endMs']) for row in preview]
+
+
+def test_import_preview_is_opt_in_and_survives_a_host_that_stopped_listening(desktop, monkeypatch, tmp_path):
+    import meeting_copilot.audio as audio
+
+    decoded = [SimpleNamespace(text='The transcript still imports.', start_ms=0, end_ms=1_500, metadata={})]
+    calls = []
+
+    class FakeAsr:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, path, **hooks):
+            calls.append(sorted(hooks))
+            if hooks:
+                hooks['on_progress'](0.5, 'Transcribed 1 segments')
+                hooks['on_segment'](decoded[0])
+            return decoded
+
+        def close(self):
+            pass
+
+    def broken(event):
+        raise BrokenPipeError
+
+    monkeypatch.setattr(audio, 'LocalASR', FakeAsr)
+    media = tmp_path / 'input.m4a'
+    media.write_bytes(b'not-decoded-by-the-fake')
+    unasked = []
+    desktop.run('importAudio', {'meetingId': 'm', 'path': str(media)}, unasked.append)
+    result = desktop.run('importAudio', {'meetingId': 'm', 'path': str(media), 'streamTranscript': True}, broken)
+
+    assert calls == [[], ['on_progress', 'on_segment']]
+    assert unasked == []
+    assert [row['text'] for row in result['segments']] == ['The transcript still imports.'] * 2
+
+
+def test_serve_writes_interim_events_before_the_single_reply(monkeypatch):
+    class Bridge:
+        def run(self, action, payload, notify):
+            notify({'event': 'importProgress', 'stage': 'transcribing', 'progress': 0.5})
+            return {'done': True}
+
+    request = b'{"id":"7","action":"importAudio","payload":{}}\n'
+    monkeypatch.setattr(BRIDGE.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(request)))
+    output = io.StringIO()
+    BRIDGE.serve(Bridge(), output)
+
+    assert [json.loads(line) for line in output.getvalue().splitlines()] == [
+        {'id': '7', 'event': 'importProgress', 'stage': 'transcribing', 'progress': 0.5},
+        {'id': '7', 'ok': True, 'result': {'done': True}},
+    ]
+
+
 @pytest.mark.parametrize('options,expected', [({}, False), ({'lowLatency': False}, False), ({'lowLatency': True}, True)])
 def test_desktop_low_latency_is_opt_in_and_cold_warmup_can_finish(desktop, monkeypatch, options, expected):
     import meeting_copilot.assistant as assistant_module

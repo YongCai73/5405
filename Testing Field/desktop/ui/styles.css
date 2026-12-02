@@ -188,6 +188,7 @@ kbd { color: var(--muted); background: var(--surface); border: 1px solid var(--l
 .transcript-text { line-height: 1.52; overflow-wrap: anywhere; color: var(--body); font-size: 13px; white-space: pre-wrap; }
 .transcript-edit { align-self: start; border: 1px solid var(--line); background: var(--surface); color: var(--secondary); border-radius: 5px; padding: 3px 7px; font-size: 11px; }
 .transcript-edit:hover:not(:disabled) { background: var(--wash); }
+.transcript-row-preview .transcript-text { color: var(--secondary); }
 .transcript-row.highlighted { border-radius: 7px; background: var(--wash); box-shadow: inset 2px 0 var(--accent-bright); }
 mark { color: inherit; background: var(--wash-strong); border-radius: 2px; }
 .empty-state { padding: 50px 14px; color: var(--muted); text-align: center; line-height: 1.55; font-size: 13px; }

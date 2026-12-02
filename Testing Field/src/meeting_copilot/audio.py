@@ -399,33 +399,58 @@ def sentence_segments(segments, *, pause_ms=1200, max_chars=240, max_duration_ms
     audio range.  A long pause, a terminal punctuation mark, or a size cap ends a
     row so one missing full stop cannot create an unmanageably large citation.
     """
-    import re
-
-    parts = []
-    start = end = None
+    builder = SentenceBuilder(pause_ms=pause_ms, max_chars=max_chars, max_duration_ms=max_duration_ms)
     for segment in segments:
+        yield from builder.push(segment)
+    yield from builder.flush()
+
+
+class SentenceBuilder:
+    """``sentence_segments`` for a caller that receives ASR fragments one at a time.
+
+    ``push`` returns the rows that a fragment completes and ``flush`` returns the
+    unfinished row.  Pushing every fragment and then flushing gives exactly the
+    rows of ``sentence_segments``, so a transcript shown while it is being
+    decoded has the same boundaries as the one that is stored afterwards.
+    """
+
+    def __init__(self, *, pause_ms=1200, max_chars=240, max_duration_ms=12000):
+        self.pause_ms = pause_ms
+        self.max_chars = max_chars
+        self.max_duration_ms = max_duration_ms
+        self._parts = []
+        self._start = self._end = None
+
+    def _take(self):
+        row = SentenceSegment(' '.join(self._parts), self._start, self._end)
+        self._parts = []
+        self._start = self._end = None
+        return row
+
+    def push(self, segment):
+        import re
+
         text = ' '.join(str(getattr(segment, 'text', '') or '').split())
         if not text:
-            continue
+            return []
+        rows = []
         item_start = int(getattr(segment, 'start_ms'))
         item_end = int(getattr(segment, 'end_ms'))
-        would_exceed_duration = parts and item_end - start > max_duration_ms
-        would_exceed_length = parts and len(' '.join([*parts, text])) > max_chars
-        if parts and (item_start - end > pause_ms or would_exceed_duration or would_exceed_length):
-            yield SentenceSegment(' '.join(parts), start, end)
-            parts = []
-            start = end = None
-        if start is None:
-            start = item_start
-        end = max(end if end is not None else item_end, item_end)
-        parts.append(text)
-        terminal = bool(re.search(r'[.!?。！？]["\'\)\]]*$', text))
-        if terminal:
-            yield SentenceSegment(' '.join(parts), start, end)
-            parts = []
-            start = end = None
-    if parts:
-        yield SentenceSegment(' '.join(parts), start, end)
+        if self._parts and (
+                item_start - self._end > self.pause_ms
+                or item_end - self._start > self.max_duration_ms
+                or len(' '.join([*self._parts, text])) > self.max_chars):
+            rows.append(self._take())
+        if self._start is None:
+            self._start = item_start
+        self._end = max(self._end if self._end is not None else item_end, item_end)
+        self._parts.append(text)
+        if re.search(r'[.!?。！？]["\'\)\]]*$', text):
+            rows.append(self._take())
+        return rows
+
+    def flush(self):
+        return [self._take()] if self._parts else []
 
 class LocalASR:
     def __init__(self,root,model='tiny.en',allow_download=False,terms=()):
@@ -441,12 +466,22 @@ class LocalASR:
         Whisper sometimes loops on a filler: a live run produced "All right." five times
         in a row in the gaps between sentences.
         """
+        repeat,self.last_text=self._repeat_after(segment,self.last_text)
+        return repeat
+    @staticmethod
+    def _repeat_after(segment,last_text):
+        """(is a repeat, the last kept text afterwards) without touching the engine's own state."""
         import re
         key=' '.join(re.findall(r"[a-z0-9']+",(segment.text or '').lower()))
-        repeat=bool(key) and key==self.last_text and len(key.split())<=3
-        if not repeat:self.last_text=key
-        return repeat
-    def transcribe(self,path):
+        repeat=bool(key) and key==last_text and len(key.split())<=3
+        return repeat,(last_text if repeat else key)
+    def transcribe(self,path,on_segment=None,on_progress=None):
+        """Transcribe a file and return its kept segments.
+
+        ``on_segment`` receives each kept segment as soon as Whisper has decoded it and
+        ``on_progress`` the engine's (fraction, message).  Both are called on the engine's
+        worker thread and are for display only: the returned list stays the transcript.
+        """
         from local_meeting_ai.domain.entities import TranscriptionEngineRequest
         req=TranscriptionEngineRequest(audio_path=Path(path),model=self.model,device='cpu',compute_type='int8',language='en',task='transcribe',beam_size=1,vad_filter=True,allow_model_download=self.allow_download,cpu_threads=self.cpu_threads or _env_number('MC_ASR_THREADS',2,1,16,int),num_workers=1,
             # temperature 0 = no retries at higher temperatures. With a glossary those retries
@@ -455,7 +490,17 @@ class LocalASR:
             # With a glossary, do not also feed earlier output back in: on long audio the
             # combination produced invented sentences in our A/B test.
             condition_on_previous_text=not self.prompt)
-        segments=asyncio.run(self.engine.transcribe(req,lambda *a:None,lambda:False,lambda s:None)).segments
+        preview_last=self.last_text
+        def ready(segment):
+            # The same two filters as below, with their own repeat state, so that what is
+            # shown early is what is returned at the end.
+            nonlocal preview_last
+            if self.filter_junk:
+                if junk_reason(segment) is not None:return
+                repeat,preview_last=self._repeat_after(segment,preview_last)
+                if repeat:return
+            on_segment(segment)
+        segments=asyncio.run(self.engine.transcribe(req,on_progress or (lambda *a:None),lambda:False,ready if on_segment else (lambda s:None))).segments
         if not self.filter_junk:return segments
         kept=[s for s in segments if junk_reason(s) is None and not self._is_repeat(s)]
         self.junk_dropped+=len(segments)-len(kept)

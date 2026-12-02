@@ -487,6 +487,75 @@ test('a transcript correction sends the selected segment and marks older answers
   assert.match(app.nodes.get('conversation').textContent, /Transcript updated after this answer/);
 });
 
+// Holds the import request open so that interim events can arrive before its reply.
+function holdImport(app) {
+  const handler = app.context.window.webkit.messageHandlers.copilot;
+  const forward = handler.postMessage;
+  const held = {};
+  handler.postMessage = (request) => {
+    if (request.action !== 'importAudio') return forward(request);
+    app.requests.push(request);
+    held.id = request.id;
+  };
+  held.event = (event) => app.context.window.copilotEvent({ id: held.id, event: 'importProgress', ...event });
+  held.reply = (reply) => app.context.window.copilotReceive({ id: held.id, ...reply });
+  return held;
+}
+const transcriptRows = (app) => app.nodes.get('transcript-list').children.map((row) => row.textContent);
+
+test('an import shows its transcript row by row and the stored transcript replaces the preview', async () => {
+  const app = await application();
+  const earlier = { id: 1, text: 'Recorded earlier.', startMs: 0, endMs: 10_000 };
+  app.install(detail(false, null, { segments: [earlier] }));
+  const held = holdImport(app);
+  app.nodes.get('import-button').dispatch('click');
+  await flush();
+  assert.equal(app.nodes.get('import-button').lastChild.textContent, ' Importing…');
+
+  held.event({ stage: 'transcribing', progress: 0.4 });
+  assert.equal(app.nodes.get('import-button').lastChild.textContent, ' Importing… 40%');
+  held.event({ stage: 'transcribing', segments: [{ text: 'We should choose SQLite.', startMs: 10_000, endMs: 11_900 }] });
+  held.event({ stage: 'transcribing', segments: [{ text: 'A separate point', startMs: 16_000, endMs: 16_800 }] });
+  assert.equal(transcriptRows(app).length, 3);
+  assert.match(transcriptRows(app)[1], /00:10.*We should choose SQLite\./);
+  assert.match(transcriptRows(app)[2], /A separate point/);
+  // Only the stored row can be corrected; a preview row has no Edit button.
+  assert.equal(app.nodes.get('transcript-list').querySelectorAll('button').length, 1);
+  held.event({ stage: 'speakers' });
+  assert.equal(app.nodes.get('import-button').lastChild.textContent, ' Labelling speakers…');
+  // An event for a request that is not running is ignored.
+  app.context.window.copilotEvent({ id: 'unknown', event: 'importProgress', segments: [{ text: 'stray', startMs: 0, endMs: 1 }] });
+  assert.equal(transcriptRows(app).length, 3);
+
+  held.reply({ ok: true, result: detail(false, null, { segments: [
+    earlier,
+    { id: 2, text: 'We should choose SQLite.', startMs: 10_000, endMs: 11_900, speaker: 'Speaker 1' },
+    { id: 3, text: 'A separate point', startMs: 16_000, endMs: 16_800, speaker: 'Speaker 2' },
+  ] }) });
+  await flush();
+  assert.equal(app.evaluate('state.importPreview'), null);
+  assert.equal(transcriptRows(app).length, 3);
+  assert.match(transcriptRows(app)[1], /Speaker 1/);
+  assert.equal(app.nodes.get('transcript-list').querySelectorAll('button').length, 3);
+  assert.equal(app.nodes.get('import-button').lastChild.textContent, ' Import audio');
+  assert.match(app.nodes.get('toast-text').textContent, /Audio import completed/);
+});
+
+test('a cancelled or failed import removes its preview rows and keeps the stored transcript', async () => {
+  const app = await application();
+  app.install(detail(false, null, { segments: [{ id: 1, text: 'Recorded earlier.', startMs: 0, endMs: 10_000 }] }));
+  const held = holdImport(app);
+  app.nodes.get('import-button').dispatch('click');
+  await flush();
+  held.event({ stage: 'transcribing', segments: [{ text: 'Not stored yet.', startMs: 10_000, endMs: 11_000 }] });
+  assert.equal(transcriptRows(app).length, 2);
+  held.reply({ ok: false, error: 'Cancelled.' });
+  await flush();
+  assert.deepEqual(transcriptRows(app).map((row) => /Recorded earlier\./.test(row)), [true]);
+  assert.equal(app.evaluate('state.busy'), null);
+  assert.notEqual(app.nodes.get('toast-text').textContent, 'Cancelled.');
+});
+
 test('usage panel shows aggregate-only model metrics from the local bridge', async () => {
   const app = await application();
   app.responses.set('usage', {

@@ -18,7 +18,16 @@ in that check.
 
 Audio import/export uses a private temporary copy. The Python backend therefore
 never receives the original user-selected path; an export is copied to the final
-path only after the backend has written its temporary JSON file.
+path only after the backend has written its temporary JSON file. The copy is
+made writable so that a read-only recording can be removed again, and removing
+it can never keep the result from the window.
+
+While a file is transcribed, the transcript appears row by row, as it does for a
+recording. The Windows host asks for this with `streamTranscript` and forwards
+the backend's interim `importProgress` events to `window.copilotEvent`. The rows
+are a preview: the meeting is stored once, when the whole file is transcribed,
+so **Cancel** still leaves it unchanged. A host that does not ask for the events
+receives exactly one reply per request, as before.
 
 The shared window also offers the skill menu, answer ratings, the suggestion
 report and Settings, where the model and API key are set up once; see

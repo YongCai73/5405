@@ -547,8 +547,10 @@ def test_both_hosts_allow_exactly_the_bridge_actions():
     windows = re.search(r'Actions = new\(StringComparer\.Ordinal\)\s*\{(.*?)\};',
                         (desktop / 'windows' / 'MainWindow.xaml.cs').read_text(encoding='utf-8'), re.S)
     assert len(bridge_actions) > 15
-    assert set(re.findall(r'"(\w+)"', swift.group(1))) == bridge_actions
-    assert set(re.findall(r'"(\w+)"', windows.group(1))) == bridge_actions
+    # A host answers these itself: cancelling an import stops the backend process, so no handler can run.
+    host_actions = bridge_actions | {'cancelImport'}
+    assert set(re.findall(r'"(\w+)"', swift.group(1))) == host_actions
+    assert set(re.findall(r'"(\w+)"', windows.group(1))) == host_actions
 
 
 def test_loop_settings_are_saved_validated_and_migrated(tmp_path):
