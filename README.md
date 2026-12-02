@@ -113,7 +113,7 @@ desktop\launch.cmd test
 ```
 
 This runs the Python suite and the desktop UI tests. On Windows 11 the Python
-suite gives 390 passed and 10 platform-specific skips, and the 14 UI tests
+suite gives 408 passed and 10 platform-specific skips, and the 18 UI tests
 pass. `python -m meeting_copilot evaluate --stress --strict` runs the
 deterministic release gate. Real-endpoint checks are recorded in
 [results/](Testing%20Field/results/README.md).
