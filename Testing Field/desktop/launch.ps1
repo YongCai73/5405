@@ -131,9 +131,7 @@ function Invoke-Build {
 
     $next = "$bundle.next"
     $previous = "$bundle.previous"
-    foreach ($leftover in @($next, $previous)) {
-        if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Recurse -Force }
-    }
+    foreach ($leftover in @($next, $previous)) { Remove-Bundle $leftover }
     $fingerprint = Get-SourceFingerprint $python
     Write-Host 'Building Meeting Copilot. The first build copies the Python environment and can take a few minutes...'
     & (Join-Path $desktopRoot 'build-windows.ps1') -OutputDirectory $next -PythonPath $python | Out-Host
@@ -141,10 +139,42 @@ function Invoke-Build {
         throw "The build did not produce the app. See the dotnet output above. Partial output: $next"
     }
     Set-Content -LiteralPath (Join-Path $next 'launch-bundle.txt') -Value $fingerprint -NoNewline -Encoding ascii
-    if (Test-Path -LiteralPath $bundle) { Move-Item -LiteralPath $bundle -Destination $previous }
-    Move-Item -LiteralPath $next -Destination $bundle
-    if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+    if (Test-Path -LiteralPath $bundle) {
+        if (-not (Rename-Folder $bundle $previous)) {
+            throw "Meeting Copilot is still closing, so its folder is in use. Wait a few seconds and start it again."
+        }
+    }
+    if (-not (Rename-Folder $next $bundle)) {
+        if (Test-Path -LiteralPath $previous) { [void](Rename-Folder $previous $bundle) }
+        throw "The new build could not be put in place. The previous build was kept. New build: $next"
+    }
+    Remove-Bundle $previous
     Write-Host "Built $exe"
+}
+
+function Rename-Folder([string]$From, [string]$To) {
+    # A rename and nothing else. Move-Item must not be used on a bundle: when the folder is
+    # in use (the backend of a window that was just closed keeps it as its working folder)
+    # Move-Item copies and deletes file by file instead, follows the bundle's link to the
+    # project's Python environment, and empties that environment into the copy.
+    foreach ($attempt in 1..60) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return $true
+        }
+        catch [IO.IOException], [UnauthorizedAccessException] { Start-Sleep -Milliseconds 500 }
+    }
+    return $false
+}
+
+function Remove-Bundle([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    # Take away the link to the project's Python environment first, so that removing a
+    # bundle can never reach the environment's own files.
+    $link = Join-Path $Path 'Runtime\.venv'
+    $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
+    Remove-Item -LiteralPath $Path -Recurse -Force
 }
 
 function Start-App([bool]$Demo) {
