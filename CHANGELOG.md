@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-02)
+
+[Release page](https://github.com/YongCai73/5405/releases/tag/v0.4.1)
 
 - Docker image of 0.4.0 for macOS, Windows and Linux: `docker compose up --build`
   in `Testing Field`, then open http://localhost:8765. A new browser host
@@ -8,6 +10,8 @@
   Python backend, including audio import (uploaded, transcribed locally, then
   deleted) and export as a download. Live recording is not available in a
   container. See `Testing Field/DOCKER.md`.
+- The application itself is unchanged from 0.4.0; the 0.4.0 Windows portable zip
+  remains the Windows download.
 
 ## 0.4.0 (2026-12-01)
 

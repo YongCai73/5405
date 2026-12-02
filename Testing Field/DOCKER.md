@@ -1,4 +1,4 @@
-# Run Meeting Copilot 0.4.0 with Docker
+# Run Meeting Copilot 0.4.1 with Docker
 
 This runs Meeting Copilot in a container on macOS, Windows or Linux and opens it
 in your browser. Nothing is installed on the computer apart from Docker, and
@@ -21,7 +21,10 @@ removing the container removes everything it stored.
    cd 5405
    ```
 
-   or by downloading the repository as a ZIP from GitHub and unzipping it.
+   or by downloading the repository as a ZIP from GitHub and unzipping it, or
+   download **Source code (zip)** from the
+   [0.4.1 release page](https://github.com/YongCai73/5405/releases/tag/v0.4.1)
+   and unzip it.
 
 2. Open a terminal in the `Testing Field` folder and start the container:
 
@@ -58,7 +61,7 @@ answers written by a language model, see *Optional: a model API key* below.
 ```
 docker compose down        # stop; your meetings are kept for next time
 docker compose down -v     # stop and delete all meetings and settings
-docker image rm meeting-copilot:0.4.0   # also delete the image
+docker image rm meeting-copilot:0.4.1   # also delete the image
 ```
 
 ## What is different from the desktop apps

@@ -1,4 +1,4 @@
-# Meeting Copilot 0.4.0 in Docker.
+# Meeting Copilot 0.4.1 in Docker.
 #
 #   docker compose up --build -d     # build (first time only) and start
 #   open http://localhost:8765       # use it in any browser
@@ -11,7 +11,7 @@ name: meeting-copilot
 services:
   meeting-copilot:
     build: .
-    image: meeting-copilot:0.4.0
+    image: meeting-copilot:0.4.1
     container_name: meeting-copilot
     ports:
       # Reachable from this computer only, never from the network.
